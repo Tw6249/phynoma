@@ -4,6 +4,12 @@
   "version": "0.2.0",
   "private": true,
   "description": "Phynoma native desktop shell for Windows, macOS, and Linux",
+  "homepage": "https://github.com/Tw6249/phynoma",
+  "author": "Phynoma <maintainers@phynoma.dev>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Tw6249/phynoma.git"
+  },
   "main": "main.cjs",
   "scripts": {
     "start": "node start.cjs",
@@ -96,6 +102,7 @@
       "icon": "icon.png",
       "category": "Development",
       "executableName": "phynoma",
+      "maintainer": "Phynoma <maintainers@phynoma.dev>",
       "artifactName": "Phynoma-${version}-linux-${arch}.${ext}",
       "desktop": {
         "entry": {
