@@ -1,0 +1,3 @@
+difficulty: hard
+category: multi-file
+summary: 5 文件迷你 SQL 引擎：词法单引号转义、WHERE 布尔优先级与括号、IS [NOT] NULL、多列 ORDER BY、GROUP BY + COUNT(*) 与 LIMIT

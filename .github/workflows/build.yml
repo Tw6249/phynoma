@@ -1,0 +1,191 @@
+name: Build, Test & Release (Linux / macOS / Windows / VS Code)
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional tag name to publish a GitHub Release (e.g. v0.2.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  backend-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run backend tests
+        working-directory: backend
+        run: pytest tests -q
+
+  vscode-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Build, test, and package VS Code extension (.vsix)
+        working-directory: vscode-extension
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npm test
+          npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phynoma-vscode-vsix
+          path: vscode-extension/*.vsix
+          if-no-files-found: error
+
+  desktop-package:
+    needs: [backend-test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            script: build:linux
+            artifact: phynoma-desktop-linux
+            files: |
+              desktop/dist/*.AppImage
+              desktop/dist/*.deb
+              desktop/dist/*.rpm
+          - os: macos-latest
+            script: build:mac
+            artifact: phynoma-desktop-macos
+            files: |
+              desktop/dist/*.dmg
+              desktop/dist/*.zip
+          - os: windows-latest
+            script: build:win
+            artifact: phynoma-desktop-windows
+            files: |
+              desktop/dist/*.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install RPM packaging tools (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Package desktop app (${{ matrix.os }})
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm install --no-audit --no-fund
+          npm run ${{ matrix.script }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    needs: [backend-test, vscode-extension, desktop-package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="${INPUT_TAG}"
+          fi
+
+          cat > release-notes.md <<'EOF'
+          ## 下载与安装
+
+          > **前置依赖**：本机需安装 **Python 3.10+**（推荐 **3.11+**）。首次启动应用或 VS Code 插件时，会自动在独立用户数据目录中创建 `.venv` 并安装所需依赖（约 20–60 秒）；如需运行插件宿主或外部工具，建议同时安装 **Node.js 18+**。
+
+          ### Windows
+          - **安装版（推荐）**：下载 `Phynoma-*-win-x64-setup.exe`（或 ARM64 设备下载 `*-win-arm64-setup.exe`）双击安装。
+          - **便携版**：下载 `Phynoma-*-win-x64-portable.exe` 直接运行。
+
+          ### macOS
+          - **Apple Silicon (M1/M2/M3/M4)**：下载 `Phynoma-*-mac-arm64.dmg`（或 `.zip`）。
+          - **Intel Mac**：下载 `Phynoma-*-mac-x64.dmg`（或 `.zip`）。
+          - 拖入 `Applications` 后首次打开若触发未公证提示，请在终端执行一次：
+            ```bash
+            xattr -cr /Applications/Phynoma.app
+            ```
+
+          ### Linux
+          - **通用（AppImage）**：下载 `Phynoma-*-linux-x64.AppImage`（或 `arm64`），赋予执行权限后运行：
+            ```bash
+            chmod +x Phynoma-*-linux-*.AppImage && ./Phynoma-*-linux-*.AppImage
+            ```
+          - **Debian / Ubuntu**：`sudo apt install ./Phynoma-*-linux-*.deb`（请确保已安装 `python3-venv`）。
+          - **Fedora / RHEL**：`sudo dnf install ./Phynoma-*-linux-x64.rpm`。
+          - 平铺窗口管理器（Hyprland / i3 / Sway）可传入 `--native-frame` 或设置 `STUDIO_NATIVE_FRAME=1`。
+
+          ### VS Code 插件（独立安装包，无需克隆源码）
+          - 下载 `phynoma-*.vsix`，在终端运行：
+            ```bash
+            code --install-extension phynoma-*.vsix --force
+            ```
+          - 或在 VS Code 扩展面板右上角 `···` → **从 VSIX 安装…** 选择下载的 `.vsix` 文件。
+
+          ### 校验和
+          - 所有构建产物的 SHA-256 校验值见附件 `SHA256SUMS.txt`。
+          EOF
+          sed -i 's/^          //' release-notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Phynoma $TAG" --notes-file release-notes.md
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Phynoma $TAG" \
+              --notes-file release-notes.md
+          fi

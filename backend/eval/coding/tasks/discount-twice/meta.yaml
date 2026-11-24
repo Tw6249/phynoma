@@ -1,0 +1,3 @@
+difficulty: medium
+category: bugfix
+summary: 购物车折扣被重复计算（小计逐行打折、总价又打一次折），需要同时理解 cart.py 与 pricing.py

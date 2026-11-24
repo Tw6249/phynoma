@@ -1,0 +1,7 @@
+2026-10-14 09:12:01 WARN  [bus] publish("order.created") order_id=ORD-1001 listeners=['one_shot_promo', 'reserve_inventory', 'record_audit']
+2026-10-14 09:12:01 INFO  [promo] one_shot_promo unsubscribed itself during callback for ORD-1001
+2026-10-14 09:12:01 ERROR [audit] MISSING audit entry for ORD-1001! reserve_inventory was skipped immediately after one_shot_promo unsubscribed!
+2026-10-14 09:12:04 ERROR [bus] publish("order.created") order_id=ORD-1002 aborted: webhook_notifier raised RuntimeError("SMTP timeout") -> record_audit never ran!
+2026-10-14 09:12:08 WARN  [audit] ORD-1003 subtotal mismatch: expected 100.00, got 110.00 (tax_enricher mutated shared payload dict in-place!)
+2026-10-14 09:12:15 ERROR [inventory] duplicate delivery of order.created order_id=ORD-1004 sku=WIDGET-A qty=3 caused stock to drop from 10 -> 7 -> 4 (double deduction!)
+2026-10-14 09:12:19 ERROR [inventory] duplicate delivery of order.cancelled order_id=ORD-1004 caused stock to jump from 4 -> 7 -> 10 -> 13 (over-credit!)

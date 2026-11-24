@@ -1,0 +1,3 @@
+difficulty: medium
+category: refactor
+summary: 从三个报表函数里抽出 format_money / format_row 消除重复，输出必须逐字符不变

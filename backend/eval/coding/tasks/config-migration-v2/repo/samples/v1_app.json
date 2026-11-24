@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "service_name": "  Billing-API ",
+  "environment": "Prod",
+  "db_url": "postgres://user:${DB_PASS}@localhost:5432/billing",
+  "db_pool_size": 12,
+  "timeout_ms": 2500,
+  "retry_count": 4,
+  "features": {
+    "dark_launch": true
+  }
+}

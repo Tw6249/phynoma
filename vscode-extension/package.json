@@ -1,0 +1,202 @@
+{
+  "name": "phynoma",
+  "displayName": "Phynoma — Multi-Agent Studio",
+  "description": "本地优先的多智能体协作工作台（智能体 / 规划 / 多模型协作 / 讨论 / 科研探索），无缝集成到 VS Code 侧边栏与编辑器标签页。",
+  "version": "0.2.0",
+  "publisher": "phynoma",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Tw6249/phynoma.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "icon": "media/icon.png",
+  "categories": [
+    "AI",
+    "Chat",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "phynoma",
+    "multi-agent",
+    "ai",
+    "coding-assistant",
+    "magpie",
+    "codex"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "phynoma",
+          "title": "Phynoma",
+          "icon": "media/activity-bar.svg"
+        }
+      ]
+    },
+    "views": {
+      "phynoma": [
+        {
+          "type": "webview",
+          "id": "phynoma.sidebarView",
+          "name": "Phynoma 工作台"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "phynoma.openPanel",
+        "title": "在编辑器中打开完整工作台",
+        "category": "Phynoma",
+        "icon": "$(window)"
+      },
+      {
+        "command": "phynoma.focusSidebar",
+        "title": "聚焦侧边栏",
+        "category": "Phynoma"
+      },
+      {
+        "command": "phynoma.newChat",
+        "title": "新建对话",
+        "category": "Phynoma",
+        "icon": "$(add)"
+      },
+      {
+        "command": "phynoma.sendSelection",
+        "title": "发送选中代码到对话",
+        "category": "Phynoma"
+      },
+      {
+        "command": "phynoma.addActiveFile",
+        "title": "引用当前文件到对话",
+        "category": "Phynoma"
+      },
+      {
+        "command": "phynoma.openSettings",
+        "title": "打开模型与网关设置",
+        "category": "Phynoma",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "phynoma.restartBackend",
+        "title": "重启本地后端",
+        "category": "Phynoma",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "phynoma.showLogs",
+        "title": "查看后端日志",
+        "category": "Phynoma"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "phynoma.newChat",
+          "when": "view == phynoma.sidebarView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "phynoma.openPanel",
+          "when": "view == phynoma.sidebarView",
+          "group": "navigation@2"
+        },
+        {
+          "command": "phynoma.openSettings",
+          "when": "view == phynoma.sidebarView",
+          "group": "navigation@3"
+        },
+        {
+          "command": "phynoma.restartBackend",
+          "when": "view == phynoma.sidebarView",
+          "group": "inline"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "phynoma.sendSelection",
+          "when": "editorHasSelection",
+          "group": "1_modification@90"
+        },
+        {
+          "command": "phynoma.addActiveFile",
+          "when": "resourceScheme == file",
+          "group": "1_modification@91"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "phynoma.addActiveFile",
+          "when": "!explorerResourceIsFolder && resourceScheme == file",
+          "group": "navigation@90"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "phynoma.openPanel",
+        "key": "ctrl+alt+p",
+        "mac": "cmd+alt+p"
+      },
+      {
+        "command": "phynoma.sendSelection",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l",
+        "when": "editorTextFocus"
+      }
+    ],
+    "configuration": {
+      "title": "Phynoma",
+      "properties": {
+        "phynoma.backendPort": {
+          "type": "number",
+          "default": 8765,
+          "description": "Phynoma 本地后端监听端口（仅监听 127.0.0.1）。"
+        },
+        "phynoma.projectRoot": {
+          "type": "string",
+          "default": "",
+          "description": "自定义 Phynoma 仓库根目录路径（包含 backend/）。留空时自动使用插件内置后端，无需克隆仓库。"
+        },
+        "phynoma.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Python 解释器路径。留空时自动在扩展数据目录创建并管理独立 Python 3.11+ 虚拟环境。"
+        },
+        "phynoma.autoStartBackend": {
+          "type": "boolean",
+          "default": true,
+          "description": "打开 Phynoma 视图时自动检测并启动本地后端服务。"
+        },
+        "phynoma.autoBindWorkspace": {
+          "type": "boolean",
+          "default": true,
+          "description": "自动将当前 VS Code 打开的项目文件夹绑定为 Phynoma 工作区。"
+        },
+        "phynoma.syncTheme": {
+          "type": "boolean",
+          "default": true,
+          "description": "当 Phynoma 外观设为「跟随系统」时，自动跟随 VS Code 浅色 / 深色主题。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "sync-web": "node scripts/sync-web.mjs",
+    "build": "npm run sync-web && npm run compile",
+    "package": "npm run build && npx --yes @vscode/vsce package --no-dependencies",
+    "install-local": "npm run package && code --install-extension phynoma-0.2.0.vsix --force",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.3"
+  }
+}

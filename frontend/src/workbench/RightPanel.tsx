@@ -1,0 +1,316 @@
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FileDiff, Files, FlaskConical, Globe, Loader2, PanelLeftClose, PanelLeftOpen, SquareTerminal, X } from "lucide-react";
+import { storageGet, storageSet } from "../lib/config";
+import { MOD_KEY } from "../lib/desktop";
+import { cn, Kbd, ResizeHandle } from "../components/ui";
+import { WindowControls } from "../components/WindowControls";
+import { useWorkbench, type PanelTab } from "./WorkbenchContext";
+import { FileTree } from "./FileTree";
+import { FileTabs, FileView } from "./FileView";
+
+const ChangesPanel = lazy(() => import("./ChangesPanel").then((m) => ({ default: m.ChangesPanel })));
+const HypothesesPanel = lazy(() => import("./HypothesesPanel").then((m) => ({ default: m.HypothesesPanel })));
+const BrowserPanel = lazy(() => import("./BrowserPanel").then((m) => ({ default: m.BrowserPanel })));
+const TerminalPanel = lazy(() => import("./TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
+
+const TABS: { id: PanelTab; label: string; icon: typeof Files }[] = [
+  { id: "files", label: "文件", icon: Files },
+  { id: "changes", label: "改动", icon: FileDiff },
+  { id: "hypotheses", label: "账本", icon: FlaskConical },
+  { id: "browser", label: "浏览器", icon: Globe },
+  { id: "terminal", label: "终端", icon: SquareTerminal },
+];
+
+const TREE_KEY = "studio.panel.tree";
+const TREE_WIDTH_KEY = "studio.panel.tree.width";
+const TREE_DEFAULT_WIDTH = 210;
+
+export function RightPanel() {
+  const wb = useWorkbench();
+  const [draggingPanel, setDraggingPanel] = useState(false);
+  const [treeOpen, setTreeOpen] = useState(() => storageGet(TREE_KEY) !== "closed");
+  const [treeWidth, setTreeWidthState] = useState(() => {
+    const w = Number(storageGet(TREE_WIDTH_KEY));
+    return Number.isFinite(w) && w >= 140 && w <= 420 ? w : TREE_DEFAULT_WIDTH;
+  });
+  const [draggingTree, setDraggingTree] = useState(false);
+  const [visitedTabs, setVisitedTabs] = useState<Set<PanelTab>>(() => new Set([wb.tab]));
+
+  const asideRef = useRef<HTMLElement>(null);
+  const panelDragStartRef = useRef(wb.width);
+  const panelLiveWidthRef = useRef(wb.width);
+  panelLiveWidthRef.current = wb.width;
+
+  const treeWrapRef = useRef<HTMLDivElement>(null);
+  const treeDragStartRef = useRef(treeWidth);
+  const treeLiveWidthRef = useRef(treeWidth);
+  treeLiveWidthRef.current = treeWidth;
+
+  const clampPanelWidth = useCallback((w: number) => {
+    const max = Math.max(360, Math.min(window.innerWidth * 0.72, window.innerWidth - 360));
+    return Math.round(Math.min(max, Math.max(320, w)));
+  }, []);
+
+  const clampTreeWidth = useCallback((w: number) => {
+    const panelW = asideRef.current?.offsetWidth ?? wb.width;
+    const max = Math.max(180, Math.min(420, panelW - 180));
+    return Math.round(Math.min(max, Math.max(140, w)));
+  }, [wb.width]);
+
+  const setTreeWidth = useCallback((w: number) => {
+    const clamped = clampTreeWidth(w);
+    setTreeWidthState(clamped);
+    storageSet(TREE_WIDTH_KEY, String(clamped));
+  }, [clampTreeWidth]);
+
+  // 滑动 Tab 指示器测量
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const tabBtnRefs = useRef<Map<PanelTab, HTMLButtonElement>>(new Map());
+  const [tabIndicator, setTabIndicator] = useState<{ left: number; width: number; ready: boolean }>({ left: 0, width: 0, ready: false });
+  const tabAnimatedRef = useRef(false);
+
+  const measureTab = () => {
+    const el = tabBtnRefs.current.get(wb.tab);
+    if (!el) return;
+    setTabIndicator({ left: el.offsetLeft, width: el.offsetWidth, ready: true });
+  };
+
+  useLayoutEffect(() => {
+    if (!wb.panelOpen) return;
+    measureTab();
+    if (!tabAnimatedRef.current) {
+      const raf = window.requestAnimationFrame(() => {
+        tabAnimatedRef.current = true;
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wb.tab, wb.panelOpen]);
+
+  useEffect(() => {
+    const c = tabListRef.current;
+    if (!c || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measureTab);
+    ro.observe(c);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wb.tab]);
+
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev.has(wb.tab) ? prev : new Set(prev).add(wb.tab)));
+  }, [wb.tab]);
+
+  useEffect(() => {
+    const el = asideRef.current as (HTMLElement & { inert?: boolean }) | null;
+    if (el) el.inert = !wb.panelOpen;
+  }, [wb.panelOpen]);
+
+  const toggleTree = () => {
+    setTreeOpen((o) => {
+      storageSet(TREE_KEY, o ? "closed" : "open");
+      return !o;
+    });
+  };
+
+  return (
+    <>
+      {wb.panelOpen && (
+        <ResizeHandle
+          orientation="vertical"
+          label="拖动调整右侧工作台宽度"
+          onStart={() => {
+            panelDragStartRef.current = asideRef.current?.offsetWidth ?? wb.width;
+            panelLiveWidthRef.current = panelDragStartRef.current;
+            setDraggingPanel(true);
+          }}
+          onDrag={(delta) => {
+            const next = clampPanelWidth(panelDragStartRef.current - delta);
+            panelLiveWidthRef.current = next;
+            if (asideRef.current) asideRef.current.style.width = `${next}px`;
+          }}
+          onEnd={() => {
+            wb.setWidth(panelLiveWidthRef.current);
+            setDraggingPanel(false);
+          }}
+          onReset={() => wb.setWidth(560)}
+          onStep={(d) => wb.setWidth(clampPanelWidth(wb.width - d))}
+        />
+      )}
+
+      <aside
+        ref={asideRef}
+        aria-hidden={!wb.panelOpen || undefined}
+        className={cn(
+          "relative flex h-full shrink-0 flex-col overflow-hidden bg-bg",
+          wb.panelOpen ? "border-l border-hairline opacity-100" : "border-l-0 opacity-0",
+          !draggingPanel && "transition-[width,opacity] duration-200 ease-spring",
+        )}
+        style={{ width: wb.panelOpen ? wb.width : 0 }}
+      >
+        <div className="app-drag window-chrome flex h-11 shrink-0 items-center border-b border-hairline pl-2">
+          <div ref={tabListRef} className="app-no-drag relative flex items-center gap-0.5 rounded-lg bg-soft/75 p-0.5">
+            {tabIndicator.ready && tabIndicator.width > 0 && (
+              <span
+                aria-hidden
+                className={cn(
+                  "pointer-events-none absolute bottom-0.5 top-0.5 left-0 rounded-md bg-panel shadow-pill dark:ring-1 dark:ring-white/[0.08]",
+                  tabAnimatedRef.current && "transition-[transform,width] duration-200 ease-spring",
+                )}
+                style={{ width: tabIndicator.width, transform: `translate3d(${tabIndicator.left}px, 0, 0)` }}
+              />
+            )}
+            {TABS.map((t) => {
+              const Icon = t.icon;
+              const active = wb.tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  ref={(el) => {
+                    if (el) tabBtnRefs.current.set(t.id, el);
+                    else tabBtnRefs.current.delete(t.id);
+                  }}
+                  type="button"
+                  onClick={() => wb.setTab(t.id)}
+                  className={cn(
+                    "relative z-[1] flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] transition-colors duration-150 active:scale-[0.97]",
+                    active ? "font-medium text-fg" : "text-muted hover:text-fg",
+                  )}
+                >
+                  <Icon size={13.5} className={cn(active && "text-mode")} />
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="app-no-drag ml-auto flex h-full items-center pr-1.5">
+            <button
+              type="button"
+              title="关闭右侧面板"
+              onClick={() => wb.setPanelOpen(false)}
+              className="rounded-md p-1.5 text-muted transition-colors hover:bg-hover hover:text-fg active:scale-[0.94]"
+            >
+              <X size={14.5} />
+            </button>
+          </div>
+          {wb.panelOpen && <WindowControls />}
+        </div>
+
+        {/* 标签首次访问时懒加载并保持挂载（浏览器、终端的状态不丢），隐藏标签跳过后台轮询 */}
+        <div className="relative min-h-0 flex-1">
+          <div className={cn("absolute inset-0 flex", wb.tab !== "files" && "hidden")}>
+            {wb.workspace ? (
+              <>
+                <div
+                  ref={treeWrapRef}
+                  className={cn(
+                    "flex shrink-0 flex-col overflow-hidden bg-sidebar/50",
+                    !draggingTree && "transition-[width,opacity] duration-200 ease-spring",
+                    treeOpen ? "border-r border-hairline opacity-100" : "border-r-0 opacity-0",
+                  )}
+                  style={{ width: treeOpen ? treeWidth : 0 }}
+                >
+                  <div className="h-full w-full min-w-[140px]">
+                    <FileTree />
+                  </div>
+                </div>
+                {treeOpen && (
+                  <ResizeHandle
+                    orientation="vertical"
+                    label="拖动调整文件树宽度"
+                    onStart={() => {
+                      treeDragStartRef.current = treeWrapRef.current?.offsetWidth ?? treeWidth;
+                      treeLiveWidthRef.current = treeDragStartRef.current;
+                      setDraggingTree(true);
+                    }}
+                    onDrag={(delta) => {
+                      const next = clampTreeWidth(treeDragStartRef.current + delta);
+                      treeLiveWidthRef.current = next;
+                      if (treeWrapRef.current) treeWrapRef.current.style.width = `${next}px`;
+                    }}
+                    onEnd={() => {
+                      setTreeWidth(treeLiveWidthRef.current);
+                      setDraggingTree(false);
+                    }}
+                    onReset={() => setTreeWidth(TREE_DEFAULT_WIDTH)}
+                    onStep={(d) => setTreeWidth(treeWidth + d)}
+                  />
+                )}
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex items-stretch">
+                    <button
+                      type="button"
+                      title={treeOpen ? "收起文件树" : "展开文件树"}
+                      onClick={toggleTree}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center border-b border-r border-hairline text-subtle transition-colors hover:bg-hover hover:text-fg"
+                    >
+                      {treeOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <FileTabs />
+                      {wb.files.length === 0 && <div className="h-8 border-b border-hairline" />}
+                    </div>
+                  </div>
+                  <div className="min-h-0 flex-1">
+                    <FileView />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <NoWorkspace />
+            )}
+          </div>
+          <div className={cn("absolute inset-0", wb.tab !== "changes" && "hidden")}>
+            {visitedTabs.has("changes") && (
+              <Suspense fallback={<TabLoading />}>
+                <ChangesPanel active={wb.panelOpen && wb.tab === "changes"} />
+              </Suspense>
+            )}
+          </div>
+          <div className={cn("absolute inset-0", wb.tab !== "hypotheses" && "hidden")}>
+            {visitedTabs.has("hypotheses") && (
+              <Suspense fallback={<TabLoading />}>
+                <HypothesesPanel active={wb.panelOpen && wb.tab === "hypotheses"} />
+              </Suspense>
+            )}
+          </div>
+          <div className={cn("absolute inset-0", wb.tab !== "browser" && "hidden")}>
+            {visitedTabs.has("browser") && (
+              <Suspense fallback={<TabLoading />}>
+                <BrowserPanel />
+              </Suspense>
+            )}
+          </div>
+          <div className={cn("absolute inset-0", wb.tab !== "terminal" && "hidden")}>
+            {visitedTabs.has("terminal") && (
+              <Suspense fallback={<TabLoading />}>
+                <TerminalPanel visible={wb.panelOpen && wb.tab === "terminal"} />
+              </Suspense>
+            )}
+          </div>
+        </div>
+      </aside>
+    </>
+  );
+}
+
+function TabLoading() {
+  return (
+    <div className="flex h-full items-center justify-center text-subtle">
+      <Loader2 size={18} className="animate-spin" />
+    </div>
+  );
+}
+
+function NoWorkspace() {
+  return (
+    <div className="flex h-full flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+      <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-hairline bg-panel shadow-pill">
+        <Files size={20} className="text-subtle" />
+      </span>
+      <div className="space-y-1">
+        <div className="text-[13px] font-medium text-fg/85">当前会话未绑定工作区</div>
+        <div className="text-[12px] text-subtle">在顶栏选择项目文件夹，或按 <Kbd>{MOD_KEY}</Kbd> <Kbd>K</Kbd> 快速打开。</div>
+      </div>
+    </div>
+  );
+}

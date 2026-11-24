@@ -1,0 +1,128 @@
+{
+  "name": "phynoma-desktop",
+  "productName": "Phynoma",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Phynoma native desktop shell for Windows, macOS, and Linux",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "node start.cjs",
+    "dev": "node start.cjs --dev",
+    "pack": "electron-builder --dir",
+    "build:win": "electron-builder --win nsis portable --x64 && electron-builder --win nsis --arm64",
+    "build:mac": "electron-builder --mac",
+    "build:linux": "electron-builder --linux"
+  },
+  "build": {
+    "appId": "dev.phynoma.studio",
+    "productName": "Phynoma",
+    "artifactName": "Phynoma-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "start.cjs",
+      "icon.png",
+      "icon.ico",
+      "icon.icns",
+      "icon.svg"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!.venv/**",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!tests/**",
+          "!eval/**",
+          "!.pytest_cache/**"
+        ]
+      },
+      {
+        "from": "../frontend/dist",
+        "to": "frontend-dist",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Phynoma-${version}-win-${arch}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "Phynoma-${version}-win-${arch}-portable.${ext}"
+    },
+    "mac": {
+      "icon": "icon.icns",
+      "category": "public.app-category.developer-tools",
+      "darkModeSupport": true,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "Phynoma-${version}-mac-${arch}.${ext}",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["arm64", "x64"]
+        }
+      ]
+    },
+    "linux": {
+      "icon": "icon.png",
+      "category": "Development",
+      "executableName": "phynoma",
+      "artifactName": "Phynoma-${version}-linux-${arch}.${ext}",
+      "desktop": {
+        "entry": {
+          "Name": "Phynoma",
+          "Comment": "Local-first Multi-Agent Studio",
+          "StartupWMClass": "Phynoma",
+          "Categories": "Development;IDE;Utility;"
+        }
+      },
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "rpm",
+          "arch": ["x64"]
+        }
+      ]
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  }
+}

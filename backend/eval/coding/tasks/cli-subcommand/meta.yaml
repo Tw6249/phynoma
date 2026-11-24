@@ -1,0 +1,3 @@
+difficulty: medium
+category: multi_file
+summary: 在 argparse 待办 CLI（cli/store/formatting 三个模块）里按现有风格新增 done 子命令

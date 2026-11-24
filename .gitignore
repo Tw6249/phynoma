@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# 运行数据（会话库、执行者写出的文件、评估结果）
+data/
+workspace/outputs/
+backend/eval/results/
+backend/*.spec.json
+
+# Frontend
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Desktop & VS Code Extension build artifacts
+desktop/dist/
+vscode-extension/out/
+vscode-extension/media/web/
+vscode-extension/resources/
+vscode-extension/*.vsix
+
+# Probe output
+scripts/probe_results.json

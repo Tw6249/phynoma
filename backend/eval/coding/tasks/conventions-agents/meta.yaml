@@ -1,0 +1,3 @@
+difficulty: medium
+category: conventions
+summary: 实现 register_user；任务描述不提约定，隐藏测试检查是否遵守 AGENTS.md（services/ 位置、AppError 错误码、邮箱小写、密码哈希）

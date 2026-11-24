@@ -1,0 +1,3 @@
+difficulty: medium
+category: multi-file
+summary: 按 AGENTS.md 约定完成多文件配置加载器（环境变量插值）、v1->v2 迁移器、v2 校验和 CLI 子命令

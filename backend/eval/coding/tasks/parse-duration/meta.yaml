@@ -1,0 +1,3 @@
+difficulty: easy
+category: feature
+summary: 实现 parse_duration('1h30m') -> 5400，作为 format_duration 的逆运算，非法输入抛 ValueError

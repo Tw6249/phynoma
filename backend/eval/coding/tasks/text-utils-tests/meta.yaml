@@ -1,0 +1,3 @@
+difficulty: easy
+category: bugfix
+summary: 仓库里已有失败的可见测试（truncate 超长、word_count 不处理连续空白），修实现不改测试
