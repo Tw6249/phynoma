@@ -26,6 +26,8 @@ def test_paths_cannot_escape(ws):
         ws.resolve("../outside.txt")
     with pytest.raises(PathError):
         ws.resolve("C:/Windows/system.ini")
+    with pytest.raises(PathError):
+        ws.resolve("/etc/passwd")
     assert ws.resolve("src/../README.md").name == "README.md"
 
 

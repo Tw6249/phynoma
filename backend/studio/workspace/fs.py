@@ -90,6 +90,8 @@ class Workspace:
 
     def resolve(self, rel: str | None) -> Path:
         rel = (rel or "").strip().replace("\\", "/")
+        if os.name != "nt" and len(rel) >= 2 and rel[0].isalpha() and rel[1] == ":":
+            raise PathError(f"路径不在工作区内：{rel}")
         p = (self.root / rel).resolve() if rel else self.root
         if p != self.root and self.root not in p.parents:
             raise PathError(f"路径不在工作区内：{rel}")

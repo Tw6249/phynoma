@@ -62,6 +62,7 @@ jobs:
           if-no-files-found: error
 
   desktop-package:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [backend-test]
     strategy:
       fail-fast: false
