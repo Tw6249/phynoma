@@ -1,288 +1,133 @@
-# Phynoma
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo/out/phynoma-lockup-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="logo/out/phynoma-lockup-light.svg" />
+    <img alt="Phynoma — Natural Intelligence" src="logo/out/phynoma-lockup-light.svg" width="340" />
+  </picture>
 
-本地优先的多模型协作工作台，所有模型调用经由本机的 [Magpie](https://github.com/yetone/magpie) 网关。界面是桌面编码助手风格的 Web 应用，可用 Edge 应用模式作为独立窗口运行。
+  <p><strong>本地优先的多模型协作与智能体编码工作台</strong><br />在一个界面内自由切换单模型直达编码、多角色评审协作与科研假说证伪，内置多协议网关、自动快照与一键撤销。</p>
 
-两种模式：
+  <p>
+    <a href="https://github.com/Tw6249/phynoma/releases/tag/v0.2.0"><img alt="Release v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-0D9488?style=flat-square" /></a>
+    <a href="#快速上手"><img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4F46E5?style=flat-square" /></a>
+    <a href="./vscode-extension/README.md"><img alt="VS Code Extension" src="https://img.shields.io/badge/VS%20Code-Extension-007ACC?style=flat-square" /></a>
+    <a href="./docs/reference.md"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-475569?style=flat-square" /></a>
+  </p>
 
-- **智能体**：单个模型直接在你的项目文件夹里干活，读写文件、执行命令。
-- **协作**：发散 → 评审 ↔ 修订 → 收敛为规格书 →（审批）→ 执行者动手 →（验收）。
+  <p>
+    <strong>简体中文</strong> · <a href="./README.en.md">English</a>
+    &nbsp;&nbsp;|&nbsp;&nbsp;
+    <a href="#快速上手">下载与上手</a> · <a href="#适合你吗">适合谁用</a> · <a href="#文档导航">完整文档</a>
+  </p>
+</div>
 
-## 界面
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />
+    <img alt="Phynoma 工作台界面：多角色协作、公式渲染与右侧实时 Diff 撤销面板" src="docs/assets/hero-light.png" width="100%" />
+  </picture>
+</p>
 
-参照 Codex 桌面端和 Magpie 的交互：
+<p align="center"><sub>按项目组织会话、协作执行与 KaTeX 渲染、右侧实时文件差异对比与一键还原（自动适配浅色 / 深色主题）。</sub></p>
 
-- **侧栏**按项目分组列出会话（没有项目的归入「聊天」），底部是 Magpie 连接状态和本周预算；点开可看供应商余额、切换浅色 / 深色 / 跟随系统、查看快捷键。
-- **对话**：每轮的中间过程收进一行「用时 X ›」——协作的发散 / 评审 / 收敛 / 验收、读了哪些文件（连续浏览合并成一行）、跑了哪些命令（点开看输出）、中途的说明文字。运行中自动展开并实时显示「正在做什么」，完成后折叠，只留最终回答、改动卡片和成本。需要批准的命令直接在记录里弹出确认卡。
-- **输入框底栏**：`+`（引用文件、换项目、联网搜索）· 工作方式（协作 / 智能体）· 权限 · 选项（预设、辩论轮次、审批、验收、联网、执行引擎、预算）· 右侧是模型（智能体）或阵容（协作）。
-- 回答里的公式（`$…$`、`\(…\)`、`\[…\]`）用 KaTeX 渲染，代码块随主题高亮。
+## 选择你的入口
 
-| 快捷键 | 作用 |
-| --- | --- |
-| `Ctrl K` | 搜索会话与命令 |
-| `Ctrl Shift O` | 新聊天 |
-| `Ctrl B` | 收起 / 展开侧栏 |
-| `Ctrl \` | 右侧面板 |
-| `` Ctrl ` `` | 终端 |
-| `/` | 聚焦输入框 |
-| `Esc` | 停止运行（输入框内） |
+| 形态 | 适用场景 | 获取方式 |
+| --- | --- | --- |
+| **桌面端（Windows / macOS / Linux）** | 独立原生窗口，内置文件树、Diff 撤销、假说账本、HTML 预览与终端 | 前往 [Releases](https://github.com/Tw6249/phynoma/releases/tag/v0.2.0) 下载安装包 |
+| **VS Code 插件（`.vsix`）** | 停靠侧边栏或全屏标签，右键直发选中代码、原生跳回编辑器、支持 SSH / WSL | 下载 `phynoma-0.2.0.vsix` 或查看 [`vscode-extension/README.md`](./vscode-extension/README.md) |
+| **CLI 与源码开发** | 批处理自动化、模型基准评估或二次开发 | 查看 [`docs/development.md`](./docs/development.md) |
 
-## 工作区（项目文件夹）
+## 适合你吗
 
-每个会话可以绑定一个本机文件夹（欢迎页中间或顶栏左侧的项目选择器）。绑定后：
+**适合使用 Phynoma，如果你：**
+- 同时使用多个厂商或中转模型（OpenAI / Anthropic / Gemini / DeepSeek / 本地兼容接口），希望在一个工作台里按角色自由搭配，而不反复切换工具。
+- 想把钱花在刀刃上：明确编码用单模型低成本秒出，开放式架构设计、疑难排查或科研实验再启用「发散 → 评审 → 收敛 → 验收」的多视角把关。
+- 在意本机安全与可逆性：要求每次改文件都有快照可一键撤销、命令默认逐条审批（或交由 Codex OS 沙箱执行）、所有会话与代码不出本机。
 
-- **右侧面板**：文件树和多标签查看器（Markdown 渲染、HTML 实时预览、代码高亮且可编辑保存、图片），另有「改动」（智能体改动的差异与撤销）、「浏览器」和「终端」三个标签。
-- **输入框里输入 `@`** 可联想工作区文件，选中的文件内容会随消息一起发给模型。
-- **智能体工具**：`list_dir`、`read_file`、`search_files`、`write_file`、`edit_file`、`run_command`（PowerShell，工作目录是项目根目录）。协作模式下发散者只有只读工具，执行者有全部工具。
+**你可能不需要它，如果：**
+- 你只在终端使用单一厂商的官方订阅工具（直接用 `codex` 或 `claude` 更轻量）。
+- 你需要云端托管的多人协作 SaaS（Phynoma 纯本机运行，不含云端同步）。
 
-| 权限 | 读文件 | 改文件 | 执行命令 |
-| --- | --- | --- | --- |
-| 只读 | ✅ | ❌ | ❌ |
-| 工作区（默认） | ✅ | ✅ 自动，可撤销 | 每条都要你批准（可选「本次运行都批准」） |
-| 完全访问 | ✅ | ✅ | ✅ 自动 |
+## 快速上手
 
-- 智能体每次修改文件前都会保存原件（`data/snapshots/<run_id>/`）；第一次执行命令前还会给整个项目拍一次快照，结束时对比。所以一次运行里**项目文件夹内**的全部改动（包括命令造成的）都能在「改动」里看到并一键撤销。**项目文件夹以外的副作用（例如往系统里安装包）无法撤销**，这正是命令默认需要批准的原因。
-- 项目根目录有 `AGENTS.md`（没有则 `CLAUDE.md`）时，会作为「项目约定」交给所有角色。
-- 多轮对话时，每一轮的操作记录（读/改了哪些文件、跑了哪些命令）会带进下一轮，智能体记得自己做过什么。
+> **前置依赖**：本机需安装 **Python 3.10+**（推荐 **3.11+**；Linux Debian/Ubuntu 需 `python3-venv`）。首次启动会自动在应用数据目录创建独立 `.venv` 并安装依赖（约 20–60 秒），之后秒开。
 
-### 执行引擎：内置 或 Codex
+### 1. 下载安装（`v0.2.0`）
 
-选了工作区、且本机装了 Codex CLI 时，输入框底栏的「选项」（滑杆图标）里会出现「执行引擎」切换：
+| 平台 | 推荐安装包 | 其他格式 / 架构 |
+| --- | --- | --- |
+| **Windows** | [x64 安装版 `.exe`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-win-x64-setup.exe) | [ARM64 安装版](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-win-arm64-setup.exe) · [x64 便携版](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-win-x64-portable.exe) |
+| **macOS** | [Apple Silicon `.dmg`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-mac-arm64.dmg) | [Intel `.dmg`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-mac-x64.dmg) · [arm64 `.zip`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-mac-arm64.zip) · [x64 `.zip`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-mac-x64.zip) |
+| **Linux** | [x86_64 `.AppImage`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-linux-x86_64.AppImage) · [amd64 `.deb`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-linux-amd64.deb) | [arm64 `.AppImage`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-linux-arm64.AppImage) · [arm64 `.deb`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-linux-arm64.deb) · [x64 `.tar.gz`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-linux-x64.tar.gz) · [arm64 `.tar.gz`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/Phynoma-0.2.0-linux-arm64.tar.gz) |
+| **VS Code** | [`phynoma-0.2.0.vsix`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/phynoma-0.2.0.vsix) | 全部校验和：[`SHA256SUMS.txt`](https://github.com/Tw6249/phynoma/releases/download/v0.2.0/SHA256SUMS.txt) |
 
-- **内置**：本应用自己的工具循环，命令逐条经你批准。
-- **Codex**：把「动手」交给 OpenAI Codex CLI（`codex exec`），模型仍然经由 Magpie。命令在 Codex 的系统级沙箱里运行（工作区权限下只能写项目文件夹、默认断网），不逐条询问。同一会话里的后续消息会续接同一个 Codex 会话。
-  - 使用独立的配置目录 `data/codex-home`：不读你的 `~/.codex` 配置，不加载你装的插件和 MCP 服务器，会话记录也不会混进你自己的 Codex 历史。
-  - 引用 Magpie 为 Codex 生成的模型目录（`~/.codex/magpie-models.json`，只读）。缺少它时 Codex 会用降级元数据，实测补丁工具连续失败，速度慢一倍以上。
-- 文件路径都限定在工作区内，越界即拒绝。
-- 写文件时保留原有换行风格（CRLF / LF）；能读 UTF-8 和 GB18030，写回统一为 UTF-8。
-
-### 本地安全
-
-后端能读写文件、执行命令，所以只接受本机页面的请求：
-
-- `Host` 必须是 `127.0.0.1` 或 `localhost`，防 DNS rebinding。
-- 所有非 GET 请求必须带 `X-Studio-Client: 1` 请求头，迫使其他网页的跨站请求先过 CORS 预检，从而被拦下。
-- HTML 预览走 `/preview/...`，响应头带 `Content-Security-Policy: sandbox`。即使页面被顶层打开，里面的脚本也是不透明源，调不了本地接口。
-
-接口契约见 [docs/api-v2.md](docs/api-v2.md)。
-
-设计依据见 [规划方案.md](规划方案.md)，背景讨论见 [原始对话.md](原始对话.md)。
-
-## 快速开始
-
-### 方式一：直接从 Releases 下载安装（推荐）
-
-前提：本机已安装 **Python 3.10+**（推荐 3.11+；Linux 需包含 `python3-venv`）。首次启动会自动在独立用户数据目录中初始化虚拟环境并安装依赖；内置模型网关开箱即用，也兼容外部 Magpie。
-
-- **Windows**：在 [Releases](https://github.com/Tw6249/phynoma/releases) 下载 `Phynoma-*-win-x64-setup.exe`（安装版）、`Phynoma-*-win-x64-portable.exe`（便携版）或 `*-win-arm64-setup.exe`。
-- **macOS**：下载 `Phynoma-*-mac-arm64.dmg`（Apple Silicon）或 `Phynoma-*-mac-x64.dmg`（Intel）；若首次打开提示未签名，在终端执行 `xattr -cr /Applications/Phynoma.app`。
-- **Linux**：下载 `.AppImage`、`sudo apt install ./Phynoma-*.deb` 或 `.tar.gz` 通用压缩包。
-- **VS Code 插件**：下载 `phynoma-*.vsix`（已内置前后端，无需克隆仓库），运行：
+- **VS Code 一键安装**：
   ```bash
-  code --install-extension phynoma-*.vsix --force
+  code --install-extension phynoma-0.2.0.vsix --force
   ```
+- **macOS 首次打开提示未公证**：拖入 `Applications` 后在终端执行一次 `xattr -cr /Applications/Phynoma.app`。
+- **Linux AppImage**：执行 `chmod +x Phynoma-0.2.0-linux-x86_64.AppImage && ./Phynoma-0.2.0-linux-x86_64.AppImage`（Hyprland / i3 / Sway 等平铺窗口管理器可附加 `--native-frame`）。
 
-### 方式二：从源码运行与构建
+### 2. 一分钟跑通第一条任务
 
-前提：Python 3.11+，Node 18+。
+1. 打开 **Phynoma**（或点击 VS Code 左侧活动栏图标），点击左下角**网关配置**，添加任一模型供应商 API Key——或一键导入本机已有的 [Magpie](https://github.com/yetone/magpie) 配置。
+2. 在顶栏绑定一个本机项目文件夹，默认即为**工作区权限**（自动改文件 + 实时快照，执行命令前弹窗确认）。
+3. 发出第一条指令：
+   - 明确编码任务用 `/direct`（例如：`给 @src/rate_limiter.py 补全边界单测并运行 pytest`）
+   - 开放式设计或疑难重构用 `/collab`，由多角色辩论、评审并收敛后再落地修改。
 
-#### Windows
-
-### Windows
+<details>
+<summary>想从源码直接运行？（需 Python 3.11+ 与 Node.js 18+）</summary>
 
 ```powershell
-# 一键启动（首次会建虚拟环境、构建前端），打开独立窗口
+# Windows (PowerShell)
 powershell -ExecutionPolicy Bypass -File scripts\launch.ps1
-# 停止后台服务
-powershell -ExecutionPolicy Bypass -File scripts\stop.ps1
-# 桌面快捷方式（可选）
-powershell -ExecutionPolicy Bypass -File scripts\install_shortcut.ps1
-# 开发模式（后端自动重载 + Vite 热更新，访问 http://localhost:5173）
-powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
 ```
 
-### macOS 与 Linux
-
 ```bash
-# 一键启动独立桌面窗口（首次自动建 .venv、构建前端并安装 Electron；传 --browser 可回退浏览器）
+# macOS / Linux
 ./scripts/launch.sh
-# Linux 若使用平铺窗口管理器（Hyprland / i3 / Sway），可加 --native-frame 使用系统边框
-./scripts/launch.sh --native-frame
-# 停止后台服务
-./scripts/stop.sh
-# 开发模式（加 --electron 可同时拉起桌面端）
-./scripts/dev.sh --electron
-
-# macOS 安装原生 ~/Applications/Phynoma.app（支持 Spotlight / Launchpad / Dock）与 phynoma 命令
-./scripts/install_macos_app.sh
-# Linux 安装 .desktop 桌面入口、hicolor 图标与 phynoma 命令
-./scripts/install_linux_desktop.sh
 ```
 
-打包各平台独立安装包（`desktop/`，基于 `electron-builder`）：
+完整开发模式、单元测试与打包说明见 [`docs/development.md`](./docs/development.md)。
 
-```bash
-cd desktop && npm install
-npm run build:mac     # macOS: .dmg + .zip (arm64 / x64)
-npm run build:linux   # Linux: .AppImage + .deb + .tar.gz (x64 / arm64)
-npm run build:win     # Windows: NSIS 安装包 + Portable
-```
+</details>
 
-### VS Code 插件
+## 核心能力
 
-插件源码位于 `vscode-extension/`，提供左侧 Activity Bar 侧边栏视图与全屏编辑器标签页两种形态，自动绑定当前 VS Code 工作区、跟随主题、支持右键发送选中代码与跳转原生编辑器打开文件。
+- **五种模式按复杂度切换**：内置 `智能体 /direct`、`规划执行 /plan`、`多轮讨论 /discuss`、`协作执行 /collab` 与 `科研探索 /research`。编码基准中单模型直达耗时与成本降低一个数量级，开放式规划任务中多角色协作显著提升边界完整度（数据见 [`docs/architecture.md`](./docs/architecture.md)）。
+- **内置四协议网关与三道预算护栏**：原生支持 OpenAI Chat、OpenAI Responses、Anthropic、Gemini 与多 Key 轮换容灾，同时支持外部 Magpie 一键导入；通过最大轮次、单次运行预算（默认 `$1.00`）和全局周期上限防止失控消费。
+- **自动快照与整轮一键撤销**：每次写文件前备份原件，首次执行命令前对工作区拍基线快照；右侧**改动**面板提供逐行 Diff 与一键还原，并自动读取项目根目录 `AGENTS.md` / `CLAUDE.md` 作为项目约定。
+- **双执行引擎与一体化工作台**：内置工具循环按权限逐条审批命令；若本机装有 OpenAI Codex CLI，可切换至 Codex 系统级沙箱执行（隔离 `data/codex-home`，不污染 `~/.codex`）。右侧集成文件预览、HTML CSP 沙箱、科研假说账本与终端。
+- **原生融入 VS Code 工作流**：侧边栏 + 全屏标签双形态，扩展宿主在 Node 侧直连本机回环代理（不放宽浏览器 CORS），支持选中代码直发对话、文件引用与原生编辑器跳转，兼容 Remote SSH / WSL / Dev Containers。
 
-```bash
-cd vscode-extension
-npm install
-npm run package        # 构建并打包生成 phynoma-0.2.0.vsix
-npm run install-local  # 打包并直接安装到本机 VS Code
-```
+## 本地安全与干净卸载
 
-开发调试：在 VS Code 中打开 `vscode-extension/` 目录按 `F5` 启动 Extension Development Host。
+- **纯本机与零遥测**：本地后端仅绑定 `127.0.0.1`，严格校验 `Host` 与 `X-Studio-Client` 请求头防跨站与 DNS rebinding，HTML 预览强制 `Content-Security-Policy: sandbox`。无自建云后端，无任何遥测上报，API 请求仅直达你配置的模型上游。
+- **写入路径透明**：全部 SQLite 会话、文件快照、日志与自动创建的 `.venv` 均集中在单一应用数据目录，不修改系统环境变量或注册全局后台守护：
 
-只用命令行：
+| 形态 | 数据与 `.venv` 目录 | 完整卸载方式 |
+| --- | --- | --- |
+| **Windows 桌面端** | `%APPDATA%\Phynoma\data\` | 在系统「已安装的应用」卸载（便携版直接删除），按需删除 `%APPDATA%\Phynoma\` |
+| **macOS 桌面端** | `~/Library/Application Support/Phynoma/data/` | 将 `/Applications/Phynoma.app` 移入废纸篓，按需删除该目录 |
+| **Linux 桌面端** | `~/.config/Phynoma/data/` | `sudo apt remove phynoma`（或直接删 AppImage / 目录），按需删除 `~/.config/Phynoma/` |
+| **VS Code 插件** | `.../globalStorage/phynoma.phynoma/data/` | `code --uninstall-extension phynoma.phynoma`，按需删除该目录 |
 
-```powershell
-cd backend
-.venv\Scripts\python -m studio.cli "你的任务" [--rounds 2] [--verify] [--tools web_search] [--approve] [--budget 1.0]
-.venv\Scripts\python -m studio.cli "简单问题" --mode direct
-# 在项目文件夹里干活（命令执行前会在终端里问你）
-.venv\Scripts\python -m studio.cli "给 calc.py 加 add 函数并验证" --mode direct --workspace D:\code\proj [--permission read_only|workspace|full]
-```
+> 仅当启用外部 Magpie 兼容模式或全局 `AGENTS.md` 时，才会读取 `~/.multiagent-studio/`。所有撤销步骤详见 [`docs/reference.md`](./docs/reference.md#本地安全数据目录与完整卸载)。
 
-## 结构
+## 文档导航
 
-```text
-backend/
-  studio/core/      编排内核（纯 Python，无框架）
-    gateway.py        Magpie 客户端：发现、目录、流式/结构化调用、路由追踪、额度、预算
-    contracts.py      Pydantic 契约：Verdict / ExecutionSpec / Verification / RunConfig
-    roles.py          各角色的消息构造（上下文隔离在这里落实）
-    pipeline.py       deliberate() 与 execute() 两段式状态机，以事件形式发出一切
-    tools.py          智能体工具：Magpie 搜索 MCP + 工作区文件读写 + 命令执行（按角色、权限裁剪）
-  studio/workspace/ 工作区：文件访问（fs.py）、改动快照与撤销（changes.py）、命令执行（proc.py）
-  studio/store/     SQLite：会话、运行、事件日志、预设
-  studio/api/       FastAPI：REST + 可续读的 SSE、工具审批、终端；托管 frontend/dist
-  studio/cli.py     命令行入口
-  prompts/          五个角色的提示词（改提示词不用改代码）
-  eval/             价值评估：协作 vs 直答，盲评文件
-  tests/            单元测试（假网关，不联网）
-frontend/           React + Vite + TS + Tailwind
-desktop/            Electron 跨平台桌面壳（Windows Mica / macOS Vibrancy & 交通灯 / Linux 原生图标与打包配置）
-vscode-extension/   VS Code 插件（侧边栏 + 编辑器标签页 + 零 CORS 宿主代理）
-magpie-plugin/      Magpie Agent 插件
-scripts/            Windows (.ps1) 与 Linux/macOS (.sh) 启动、停止、开发、安装脚本与图标生成
-```
-
-## 管线
-
-| 角色 | 默认模型（路由组） | 输入 | 输出 |
-| --- | --- | --- | --- |
-| 发散 | `group/explorer`：GPT-6.2 Sol → KDY Sol → DeepSeek Pro | 任务、会话上下文、（上一稿 + 评审意见） | Markdown 方案，流式 |
-| 评审 | `group/critic`：DeepSeek V4 Pro → GPT-6.2 Astra | 任务、当前稿 | `Verdict`（分数 + 分级问题） |
-| 收敛 | `group/critic`（推理强度 low） | 终稿 + 最后一次评审 + 执行者有哪些工具 | `ExecutionSpec` |
-| 执行 | `group/executor`：DeepSeek Flash → GPT-6.2 Sol | **只有规格书** | 交付物，流式，可用工具 |
-| 验收（可选） | 同收敛 | 验收标准 + 交付物 | 逐条核对；不过关返工一次 |
-
-- 是否放行由代码决定：`score ≥ 阈值（默认 7）且没有 blocking 问题`。
-- 达到最大轮次仍未通过时「强制收敛」：收敛者负责消化未解决的问题，修不掉的写进 `unresolved_risks`（代码保证非空），界面标黄。
-- 会话上下文只包含之前各轮的「提问 + 最终交付」，从不包含辩论记录。
-- 直答模式：单模型流式回答，等同普通聊天。
-- 所有角色的系统提示都注入当天日期。
-
-## 在 Magpie 里做过的改动（及撤销方法）
-
-| 改动 | 撤销 |
+| 文档 | 内容 |
 | --- | --- |
-| 放出 DeepSeek 未暴露的 `deepseek-v4-pro` | 在 Magpie 的 Providers → DeepSeek 里取消勾选该模型 |
-| 新建路由组 `explorer`、`critic`、`executor` | `magpie group rm explorer critic executor` |
-| 安装 Agent 插件 `magpie-plugin/studio.agent.js`，并在 Agents 页连接（默认模型 `group/critic`） | `magpie multiagent-studio default`，再 `magpie plugin rm <插件路径>` |
-| 网关 Key `multiagent-studio`：每周 $5 上限，允许查看额度；Key 本体存在 `~/.multiagent-studio/gateway_key` | `magpie gateway-key remove 667e793aac55d82170b9247e`，删除该文件 |
+| [`docs/reference.md`](./docs/reference.md) | 全部工作模式、快捷键、工作区权限矩阵、Codex 引擎、内置/外部网关配置、CLI 与 FAQ |
+| [`docs/architecture.md`](./docs/architecture.md) | 协作管线与结构化契约、M1 盲评与 10 题编码基准结果、模型探测与已知局限 |
+| [`docs/development.md`](./docs/development.md) | 从源码运行、离线单元测试、Electron 跨平台构建与 `.vsix` 打包 |
+| [`docs/api-v2.md`](./docs/api-v2.md) | 本地 HTTP / SSE v2 接口契约 |
+| [`vscode-extension/README.md`](./vscode-extension/README.md) | VS Code 插件配置项、快捷键与 `F5` 调试说明 |
+| [`logo/README.md`](./logo/README.md) | Phynoma 品牌规范、交互预览器（`logo/studio.html`）与全平台 Logo 一键生成器 |
 
-后端找网关与 Key 的顺序：`MAGPIE_URL` / `STUDIO_GATEWAY_KEY` 环境变量 → 网关 Key 文件 → 插件写入的 `~/.multiagent-studio/magpie.json` → Magpie `settings.json` 的端口 → `127.0.0.1:3425` + `magpie-multiagent-studio`。
+---
 
-## 成本护栏（三道）
-
-1. 最大轮次（默认 2，界面可调 1–5）。
-2. 单次运行预算（默认 $1，按 Magpie 目录价格和实际命中的模型计费）；超出时在下一步开始前停止。
-3. 网关 Key 每周 $5 上限，由 Magpie 强制执行，与应用无关。
-
-## 测试
-
-```powershell
-cd backend
-.venv\Scripts\python -m pytest -q
-```
-
-## 价值评估（M1 闸门）
-
-```powershell
-cd backend
-.venv\Scripts\python -m eval.run_eval --judge my-gpt/gpt-6.2-astra
-```
-
-8 个日常任务（[eval/tasks.yaml](backend/eval/tasks.yaml)），每题分别跑「评审模型 DeepSeek Pro 单独直答」和「完整协作管线」。GPT-6.2 Astra 作第三方初评，交换 A/B 顺序各评一次，两次不一致记为平。
-
-| 轮次 | 收敛者提示词 | 协作胜 / 直答胜 / 平 | 每题成本（协作 / 直答） | 平均耗时（协作 / 直答） |
-| --- | --- | --- | --- | --- |
-| v1 | 初版 | 7 / 0 / 1 | $0.095 / $0.011 | 262s / 55s |
-| v2 | + 日期、工具感知、验收覆盖、**规格书只写做法** | 4 / 1 / 3 | $0.109 / $0.012 | 304s / 60s |
-| v3 | 撤回「只写做法」，其余保留（当前版本） | 7 / 1 / 0 | $0.122 / $0.010 | 342s / 51s |
-
-结论：
-
-- **协作质量明显更好**：边界条件、口径一致性、可验证的检验标准更完整。代价是约 12 倍成本和 6–7 倍耗时，所以简单问题用直答模式。
-- **质量主要来自收敛者写出的具体内容**。把内容生成交给廉价执行者（v2）会明显掉分。「廉价执行」的价值在于照规格书落地、调用工具和返工，而不在于替强模型写正文。
-- 初评有局限：评审模型本身是 GPT，单次运行，样本只有 8 题。**是否继续投入以你在 `eval/results/<时间>/blind.md` 里的盲评为准**，盲评前不要打开 `key.json`。
-
-## 编码评估
-
-```powershell
-cd backend
-.venv\Scripts\python -m eval.coding.run_coding_eval [--arms agent-deepseek,codex-sol] [--tasks median-bug] [--repeat 1]
-```
-
-10 道带隐藏测试的小项目题（[eval/coding/tasks](backend/eval/coding/tasks)），覆盖修 bug（含跨文件、有可见失败测试）、新功能、多文件 CLI、重构、遵守 AGENTS.md 约定和一道较难的表达式求值。每道题都经过 `validate_tasks.py` 自检：初始代码过不了隐藏测试，参考答案全部通过。走的是和界面完全相同的生产路径，跑完后用隐藏测试打分。
-
-2026-11-21 结果（每组各跑一次）：
-
-| 组合 | 解决 | 每题成本 | 平均耗时 |
-| --- | --- | --- | --- |
-| 内置智能体 + DeepSeek V4 Pro | **10/10** | **$0.006** | **19s** |
-| 内置智能体 + GPT-6.2 Sol | 10/10 | $0.08 | 73s |
-| Codex + GPT-6.2 Sol | 10/10 | $0.12 | 89s |
-| 协作（默认阵容，执行者 DeepSeek Flash） | 9/10 | $0.09 | 234s |
-| 协作 + Codex 执行 | 9/10 | $0.19 | 240s |
-
-注：失败的运行里有 3 次是基础设施问题（中转站临时转发失败、Codex 重连提示被误判为致命错误），已加上自动重试并修复了误判；表里数字已更新为重跑后的结果，只有「协作 + Codex」的 cli-subcommand 还没有重跑。
-
-结论：
-
-- **写代码默认用「智能体」模式 + DeepSeek Pro**：在这批题上和最贵的组合一样全部做对，成本低 20 倍，速度快 4–5 倍。
-- **协作模式对这类明确的编码任务没有帮助**，只是更慢更贵。它适合开放式的方案、文案、规划类任务（前面的文字任务评估里胜 7 平 0 负 1）。
-- **Codex 引擎的价值在安全和稳健，不在正确率**：命令在系统级沙箱里运行，不需要逐条批准。代价是同模型下 token 用量约为内置的 1.5 倍，系统提示很重。
-- **局限**：这批题对现在的模型偏简单，几乎都能做对，所以还区分不出框架在难题上的差距。下一步需要加入更大、更模糊的任务，并每组重复多次来降低随机性。
-- AGENTS.md 那道题所有组合都做对了。内置智能体现在会读取 AGENTS.md，但加入这个功能前的成绩没有测，所以这里不声称提升了多少。
-
-## 已知局限与下一步
-
-- 评审者没有工具（发散者在绑定工作区时有只读文件工具，开启搜索时也能联网）：遇到事实类任务，评审会在核实不了的事情上打回（曾把真实存在的 PEP 810 判为可疑）。下一步可以给评审只读工具。
-- 终端不是交互式 PTY：每条命令一个进程，不能运行需要键盘输入的程序；开发服务器之类不会自行结束的命令，请在终端标签里运行并手动终止。
-- 内置浏览器是 iframe：适合预览本地开发服务器和工作区里的 HTML；很多外部网站禁止被嵌入，需要在外部浏览器打开。
-- 协作一次要 3–10 分钟，大部分是推理 token。可以把发散者的推理强度降到 low，或在首轮评审达到 9 分以上时跳过收敛直接执行。
-- 「已容灾切换」徽章、补充意见重辩，只在单元测试和界面层面验证过，没有真实场景跑过。
-- 前端 JS 包约 580KB，没有做代码分割。
-
-## M0 模型探测结果（2026-11-21）
-
-`scripts/probe_models.py` 的结论：
-
-| 模型 | 严格 JSON Schema | 服从自定义系统提示 | 固定开销（输入 token） |
-| --- | --- | --- | --- |
-| deepseek/deepseek-v4-pro | ✅ | ✅ | 7 |
-| deepseek/deepseek-flash | ✅ | ✅ | 33 |
-| my-gpt/gpt-6.2-sol | ✅ | ❌ 自称 Codex | 13 |
-| my-gpt/gpt-6.2-astra | ✅ | ⚠️ 时好时坏 | 13 |
-| kdy-gpt-l/gpt-6.2-sol | ✅ | ❌ 自称 Codex | **5423** |
-
-两个 GPT 中转站背后都是 Codex 订阅，会注入 Codex 的系统提示，所以需要严格服从角色和契约的评审交给 DeepSeek Pro；发散是自由文本，受影响较小，交给 GPT。所有模型都接受 `temperature`。
+<sub>Phynoma · Natural Intelligence — 如果遇到问题或有功能建议，欢迎在 <a href="https://github.com/Tw6249/phynoma/issues">Issues</a> 中反馈，或通过 <a href="./docs/development.md">开发指南</a> 参与改进。</sub>

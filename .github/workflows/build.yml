@@ -159,12 +159,12 @@ jobs:
             ```
 
           ### Linux
-          - **通用（AppImage）**：下载 `Phynoma-*-linux-x64.AppImage`（或 `arm64`），赋予执行权限后运行：
+          - **通用（AppImage）**：下载 `Phynoma-*-linux-x86_64.AppImage`（或 `arm64.AppImage`），赋予执行权限后运行：
             ```bash
             chmod +x Phynoma-*-linux-*.AppImage && ./Phynoma-*-linux-*.AppImage
             ```
-          - **Debian / Ubuntu**：`sudo apt install ./Phynoma-*-linux-*.deb`（请确保已安装 `python3-venv`）。
-          - **Fedora / Arch / 通用压缩包**：下载 `Phynoma-*-linux-*.tar.gz`，解压后运行 `./phynoma`。
+          - **Debian / Ubuntu**：下载 `Phynoma-*-linux-amd64.deb`（或 `arm64.deb`），运行 `sudo apt install ./Phynoma-*-linux-*.deb`（需先安装 `python3-venv`）。
+          - **Fedora / Arch / 通用压缩包**：下载 `Phynoma-*-linux-x64.tar.gz`（或 `arm64.tar.gz`），解压后运行 `./phynoma`。
           - 平铺窗口管理器（Hyprland / i3 / Sway）可传入 `--native-frame` 或设置 `STUDIO_NATIVE_FRAME=1`。
 
           ### VS Code 插件（独立安装包，无需克隆源码）
