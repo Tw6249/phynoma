@@ -1,0 +1,1320 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PHYNOMA · 自然智能 — 极简矢量 Logo 工作室</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Space Grotesk, Inter, JetBrains Mono, Noto Sans SC -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@300;400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans SC', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            display: ['Space Grotesk', 'Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            obsidian: '#0A0B0E',
+            surfaceDark: '#111318',
+            surfaceDarkHover: '#171A21',
+            paperLight: '#FAFAFA',
+            surfaceLight: '#FFFFFF',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Custom minimalist studio styling & smooth theme transitions */
+    :root {
+      --grid-color-dark: rgba(255, 255, 255, 0.055);
+      --grid-color-light: rgba(10, 11, 14, 0.055);
+      --accent-teal: #14B8A6;
+      --accent-indigo: #6366F1;
+    }
+
+    body {
+      font-family: 'Inter', 'Noto Sans SC', sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* Engineering precision grid overlay for SVG inspection */
+    .canvas-grid-dark {
+      background-image:
+        linear-gradient(to right, var(--grid-color-dark) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-color-dark) 1px, transparent 1px);
+      background-size: 20px 20px;
+      background-position: center center;
+    }
+    .canvas-grid-light {
+      background-image:
+        linear-gradient(to right, var(--grid-color-light) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-color-light) 1px, transparent 1px);
+      background-size: 20px 20px;
+      background-position: center center;
+    }
+
+    /* Custom minimalist range sliders */
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+    }
+    .dark input[type="range"].studio-slider {
+      background: rgba(255, 255, 255, 0.14);
+    }
+    html:not(.dark) input[type="range"].studio-slider {
+      background: rgba(10, 11, 14, 0.14);
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #14B8A6;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #2DD4BF;
+    }
+    input[type="range"].studio-slider::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #14B8A6;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+      transition: transform 0.15s ease;
+    }
+
+    /* Subtle scrollbar for SVG code block */
+    .code-scroll::-webkit-scrollbar {
+      height: 6px;
+      width: 6px;
+    }
+    .code-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .code-scroll::-webkit-scrollbar-thumb {
+      background: rgba(128, 128, 128, 0.28);
+      border-radius: 999px;
+    }
+
+    /* Toast animation */
+    @keyframes toastIn {
+      from { opacity: 0; transform: translate(-50%, 12px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+    .toast-enter {
+      animation: toastIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+  </style>
+</head>
+
+<body class="bg-paperLight text-[#0E1015] dark:bg-obsidian dark:text-[#F4F5F7] transition-colors duration-300 min-h-screen flex flex-col">
+
+  <!-- ==================== STICKY STUDIO HEADER ==================== -->
+  <header class="sticky top-0 z-40 backdrop-blur-xl bg-paperLight/85 dark:bg-obsidian/85 border-b border-black/[0.07] dark:border-white/[0.08] transition-colors duration-300">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+      <!-- Brand Identity Mini Lockup -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div id="header-mini-logo" class="w-8 h-8 flex-shrink-0"></div>
+        <div class="flex items-baseline gap-2.5 truncate">
+          <span class="font-display font-bold tracking-[0.18em] text-sm sm:text-base">PHYNOMA</span>
+          <span class="hidden sm:inline-block text-xs text-black/45 dark:text-white/40 font-normal">自然智能 · 矢量标志工作室</span>
+        </div>
+      </div>
+
+      <!-- Global Theme & Color Accent Controls -->
+      <div class="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+        <!-- Color Mode Switcher: Monochrome vs Teal-Indigo -->
+        <div class="flex items-center p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.06]" role="group" aria-label="色彩模式">
+          <button id="btn-color-mono" onclick="setColorMode('mono')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-current border border-black/20 dark:border-white/20"></span>
+            <span class="hidden sm:inline">纯黑白</span>
+          </button>
+          <button id="btn-color-gradient" onclick="setColorMode('gradient')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-indigo-500 via-teal-400 to-emerald-400"></span>
+            <span class="hidden sm:inline">微光生态</span>
+          </button>
+        </div>
+
+        <!-- Theme Switcher: Dark Obsidian vs Pure Light -->
+        <div class="flex items-center p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.06]" role="group" aria-label="界面主题">
+          <button id="btn-theme-dark" onclick="setTheme('dark')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5" title="深色极客模式">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span class="hidden md:inline">极客黑</span>
+          </button>
+          <button id="btn-theme-light" onclick="setTheme('light')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5" title="极简白底模式">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+            <span class="hidden md:inline">极简白</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN WORKSPACE ==================== -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8">
+
+    <!-- Philosophy Intro Strip -->
+    <section class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <div class="space-y-2 max-w-2xl">
+        <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-mono uppercase tracking-wider bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+          <span>Pure Vector SVG · 100×100 ViewBox</span>
+        </div>
+        <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight">
+          用极简几何规则，绘制可无限缩放的自然智能标志
+        </h1>
+        <p class="text-sm text-black/60 dark:text-white/55 leading-relaxed">
+          三套对标顶级前沿 AI 实验室极简标准的纯 SVG 方案。零冗余路径，仅用 4–8 个基础几何图元表达“<strong class="font-medium text-black/85 dark:text-white/85">极简底层法则 (Nomos) → 演化涌现 (Physis / Phenomena)</strong>”，在 16×16px 极限尺寸下依然锐利可辨。
+        </p>
+      </div>
+      <div class="flex items-center gap-2 text-xs text-black/50 dark:text-white/45 font-mono">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        <span>实时数学参数驱动 · 可直接导出生产级 SVG</span>
+      </div>
+    </section>
+
+    <!-- ==================== 3 CONCEPT SELECTOR CARDS ==================== -->
+    <section aria-label="Logo 方案选择" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <!-- Card 1 -->
+      <button id="card-phi" onclick="selectConcept('phi')" class="concept-card group text-left p-5 rounded-2xl border transition-all duration-200 flex items-center gap-4 focus:outline-none">
+        <div id="thumb-phi" class="w-16 h-16 flex-shrink-0 rounded-xl flex items-center justify-center p-2.5 bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] transition-transform duration-200 group-hover:scale-105"></div>
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-mono tracking-wider uppercase text-teal-600 dark:text-teal-400">01 · Golden Phi</span>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] text-black/60 dark:text-white/55">4 图元</span>
+          </div>
+          <h2 class="font-semibold text-base truncate">黄金涌现 · Φ / P</h2>
+          <p class="text-xs text-black/55 dark:text-white/50 line-clamp-2">单一起点与 13:21:34 斐波那契黄金圆弧向外展开，融合 Φ 与 P 轮廓。</p>
+        </div>
+      </button>
+
+      <!-- Card 2 -->
+      <button id="card-conway" onclick="selectConcept('conway')" class="concept-card group text-left p-5 rounded-2xl border transition-all duration-200 flex items-center gap-4 focus:outline-none">
+        <div id="thumb-conway" class="w-16 h-16 flex-shrink-0 rounded-xl flex items-center justify-center p-2.5 bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] transition-transform duration-200 group-hover:scale-105"></div>
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-mono tracking-wider uppercase text-teal-600 dark:text-teal-400">02 · Axiom Grid</span>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] text-black/60 dark:text-white/55">8 矩形</span>
+          </div>
+          <h2 class="font-semibold text-base truncate">规则演化矩阵 · Life</h2>
+          <p class="text-xs text-black/55 dark:text-white/50 line-clamp-2">致敬康威生命游戏：从左下刚性方格公理，逐阶演化为右上有机生命圆点。</p>
+        </div>
+      </button>
+
+      <!-- Card 3 -->
+      <button id="card-fractal" onclick="selectConcept('fractal')" class="concept-card group text-left p-5 rounded-2xl border transition-all duration-200 flex items-center gap-4 focus:outline-none">
+        <div id="thumb-fractal" class="w-16 h-16 flex-shrink-0 rounded-xl flex items-center justify-center p-2.5 bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] transition-transform duration-200 group-hover:scale-105"></div>
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-mono tracking-wider uppercase text-teal-600 dark:text-teal-400">03 · Rule Loop</span>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] text-black/60 dark:text-white/55">1 条规则</span>
+          </div>
+          <h2 class="font-semibold text-base truncate">第一性分形展开</h2>
+          <p class="text-xs text-black/55 dark:text-white/50 line-clamp-2">仅由单个胶囊轨道绕原点等角旋转生成，调节 1 个参数即可实时演化形态。</p>
+        </div>
+      </button>
+    </section>
+
+    <!-- ==================== MAIN STAGE & INSPECTOR ==================== -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+      <!-- LEFT COLUMN (8 cols): Brand Lockups, Scale Stress Test & SVG Code -->
+      <div class="lg:col-span-8 space-y-6">
+
+        <!-- 1. Brand Lockup Stage (Horizontal + Stacked) -->
+        <div class="rounded-2xl bg-surfaceLight dark:bg-surfaceDark border border-black/[0.07] dark:border-white/[0.08] overflow-hidden shadow-sm">
+          <!-- Stage Header Bar -->
+          <div class="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+              <span id="stage-badge" class="text-[11px] font-mono font-medium px-2 py-0.5 rounded-md bg-teal-500/10 text-teal-600 dark:text-teal-400">SCHEME 01</span>
+              <h3 id="stage-title" class="text-sm font-semibold">黄金涌现 (Golden Phi / Unfold)</h3>
+            </div>
+            <div class="flex items-center gap-3">
+              <label class="inline-flex items-center gap-2 text-xs text-black/60 dark:text-white/55 cursor-pointer select-none">
+                <input id="toggle-grid" type="checkbox" checked onchange="toggleGridOverlay()" class="rounded border-black/20 dark:border-white/20 accent-teal-500 w-3.5 h-3.5" />
+                <span>几何参考网格</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Horizontal & Stacked Preview Canvas -->
+          <div id="stage-canvas" class="canvas-grid-dark p-6 sm:p-10 space-y-8 transition-all">
+
+            <!-- A. Horizontal Complete Lockup -->
+            <div class="space-y-3">
+              <div class="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-black/40 dark:text-white/35">
+                <span>01 / 横版完整组合 · Horizontal Lockup</span>
+                <span>官网导航 · 演示文稿 · 企业名片</span>
+              </div>
+              <div class="py-8 px-6 sm:px-10 rounded-2xl bg-paperLight/75 dark:bg-obsidian/75 backdrop-blur-sm border border-black/[0.05] dark:border-white/[0.06] flex items-center justify-center">
+                <div class="flex items-center gap-5 sm:gap-7">
+                  <div id="preview-horizontal-icon" class="w-16 h-16 sm:w-20 sm:h-20 flex-shrink-0"></div>
+                  <div class="flex flex-col justify-center">
+                    <div class="flex items-center gap-3">
+                      <span class="font-display font-bold text-2xl sm:text-4xl tracking-[0.2em] leading-none">PHYNOMA</span>
+                    </div>
+                    <div class="mt-2 sm:mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span class="font-sans text-[10px] sm:text-xs font-medium tracking-[0.28em] text-black/55 dark:text-white/55 uppercase">NATURAL INTELLIGENCE</span>
+                      <span class="hidden sm:inline text-black/20 dark:text-white/20">|</span>
+                      <span class="text-[11px] sm:text-xs tracking-[0.2em] text-black/45 dark:text-white/45 font-normal">自然智能</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- B. Stacked Lockup + Pure Emblem Side-by-Side -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <!-- Stacked Lockup -->
+              <div class="space-y-2.5">
+                <div class="text-[11px] font-mono uppercase tracking-wider text-black/40 dark:text-white/35">
+                  02 / 竖版居中组合 · Stacked
+                </div>
+                <div class="py-8 px-6 rounded-2xl bg-paperLight/75 dark:bg-obsidian/75 backdrop-blur-sm border border-black/[0.05] dark:border-white/[0.06] flex flex-col items-center justify-center text-center min-h-[210px]">
+                  <div id="preview-stacked-icon" class="w-16 h-16 mb-4"></div>
+                  <div class="font-display font-bold text-xl tracking-[0.22em] leading-none">PHYNOMA</div>
+                  <div class="mt-2 font-sans text-[9px] font-medium tracking-[0.3em] text-black/50 dark:text-white/50 uppercase">NATURAL INTELLIGENCE</div>
+                  <div class="mt-1 text-[11px] tracking-[0.25em] text-black/40 dark:text-white/40">自然智能</div>
+                </div>
+              </div>
+
+              <!-- Pure Emblem Hero (Zoomed Geometry Inspection) -->
+              <div class="space-y-2.5">
+                <div class="text-[11px] font-mono uppercase tracking-wider text-black/40 dark:text-white/35">
+                  03 / 纯图形基准视图 · 100×100 ViewBox
+                </div>
+                <div class="py-8 px-6 rounded-2xl bg-paperLight/75 dark:bg-obsidian/75 backdrop-blur-sm border border-black/[0.05] dark:border-white/[0.06] flex items-center justify-center min-h-[210px] relative">
+                  <!-- Subtle bounding box crosshair -->
+                  <div class="relative p-2 border border-dashed border-black/15 dark:border-white/15 rounded-xl">
+                    <div id="preview-pure-icon" class="w-32 h-32"></div>
+                    <span class="absolute -top-2.5 -left-1 text-[9px] font-mono text-black/35 dark:text-white/30 bg-paperLight dark:bg-obsidian px-1">0,0</span>
+                    <span class="absolute -bottom-2.5 -right-1 text-[9px] font-mono text-black/35 dark:text-white/30 bg-paperLight dark:bg-obsidian px-1">100,100</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- 2. Scale Stress Test & Real-World Mockups -->
+        <div class="rounded-2xl bg-surfaceLight dark:bg-surfaceDark border border-black/[0.07] dark:border-white/[0.08] p-5 sm:p-6 space-y-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold">极限缩放与真实场景清晰度验证</h3>
+              <p class="text-xs text-black/50 dark:text-white/45 mt-0.5">检验矢量标志从 128px 应用图标到 16px 浏览器标签页 Favicon 的辨识度</p>
+            </div>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">16px Crisp Pass ✓</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+            <!-- Size Ladder: 128px, 48px, 32px, 16px -->
+            <div class="md:col-span-7 flex flex-wrap items-end justify-around gap-5 p-5 rounded-xl bg-black/[0.025] dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06]">
+              <!-- 128px App Icon (rendered nicely as 88px on mobile, 96px on desktop inside squircle) -->
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-24 h-24 rounded-[22px] bg-[#0F1117] dark:bg-[#181B24] shadow-lg border border-white/10 flex items-center justify-center p-4">
+                  <div id="scale-128" class="w-full h-full text-white"></div>
+                </div>
+                <span class="text-[11px] font-mono text-black/50 dark:text-white/45">App Icon (128px)</span>
+              </div>
+
+              <!-- 48px -->
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-12 h-12 rounded-xl bg-surfaceLight dark:bg-obsidian border border-black/10 dark:border-white/10 flex items-center justify-center p-2 shadow-sm">
+                  <div id="scale-48" class="w-full h-full"></div>
+                </div>
+                <span class="text-[11px] font-mono text-black/50 dark:text-white/45">48px</span>
+              </div>
+
+              <!-- 32px -->
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-8 h-8 rounded-lg bg-surfaceLight dark:bg-obsidian border border-black/10 dark:border-white/10 flex items-center justify-center p-1">
+                  <div id="scale-32" class="w-full h-full"></div>
+                </div>
+                <span class="text-[11px] font-mono text-black/50 dark:text-white/45">32px</span>
+              </div>
+
+              <!-- 16px -->
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-6 h-6 rounded bg-surfaceLight dark:bg-obsidian border border-black/10 dark:border-white/10 flex items-center justify-center">
+                  <div id="scale-16" class="w-4 h-4"></div>
+                </div>
+                <span class="text-[11px] font-mono text-black/50 dark:text-white/45">16px</span>
+              </div>
+            </div>
+
+            <!-- Real-World 16px Browser Favicon Tab Mockup -->
+            <div class="md:col-span-5 space-y-3">
+              <div class="text-[11px] font-mono uppercase tracking-wider text-black/45 dark:text-white/40">浏览器标签页实测 · 16px Favicon</div>
+              <!-- Mock Browser Chrome -->
+              <div class="rounded-xl overflow-hidden border border-black/10 dark:border-white/10 bg-[#E5E7EB] dark:bg-[#171920] shadow-sm">
+                <!-- Window Controls + Active Tab -->
+                <div class="px-3 pt-2.5 flex items-end gap-2">
+                  <div class="flex items-center gap-1.5 pb-2 mr-1">
+                    <span class="w-2.5 h-2.5 rounded-full bg-red-400/80"></span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-amber-400/80"></span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400/80"></span>
+                  </div>
+                  <!-- Active Tab -->
+                  <div class="flex-1 max-w-[210px] bg-white dark:bg-[#0D0F14] rounded-t-lg px-3 py-1.5 flex items-center justify-between gap-2 border-t border-x border-black/[0.06] dark:border-white/[0.08]">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <div id="favicon-preview" class="w-4 h-4 flex-shrink-0"></div>
+                      <span class="text-[11px] font-medium truncate text-black/80 dark:text-white/85">Phynoma — 自然智能</span>
+                    </div>
+                    <span class="text-[10px] text-black/35 dark:text-white/35">✕</span>
+                  </div>
+                </div>
+                <!-- Mock URL Bar -->
+                <div class="bg-white dark:bg-[#0D0F14] px-3 py-2 border-t border-black/[0.05] dark:border-white/[0.05] flex items-center gap-2">
+                  <div class="flex-1 px-2.5 py-1 rounded-md bg-black/[0.04] dark:bg-white/[0.05] text-[11px] font-mono text-black/55 dark:text-white/50 flex items-center gap-1.5">
+                    <svg class="w-3 h-3 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    <span>phynoma.ai</span>
+                  </div>
+                </div>
+              </div>
+              <p class="text-[11px] text-black/50 dark:text-white/45 leading-relaxed">
+                因为严格控制了最小缝隙比例与图元数量，即便缩小至 16×16 物理像素，结构依然不糊、不粘连。
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Standalone Raw SVG Code & Export Panel -->
+        <div class="rounded-2xl bg-surfaceLight dark:bg-surfaceDark border border-black/[0.07] dark:border-white/[0.08] overflow-hidden shadow-sm">
+          <div class="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+            <!-- Code Mode Tabs: Icon vs Lockup -->
+            <div class="flex items-center gap-1 p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.05]">
+              <button id="tab-svg-icon" onclick="setExportTarget('icon')" class="px-3 py-1 rounded-lg text-xs font-medium transition-all">
+                纯图形 SVG
+              </button>
+              <button id="tab-svg-lockup" onclick="setExportTarget('lockup')" class="px-3 py-1 rounded-lg text-xs font-medium transition-all">
+                横版完整 SVG
+              </button>
+            </div>
+
+            <!-- Action Buttons: Copy & Download -->
+            <div class="flex items-center gap-2">
+              <button onclick="copySvgCode()" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-black/[0.05] hover:bg-black/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] transition-colors flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>一键复制 SVG</span>
+              </button>
+              <button onclick="downloadSvgFile()" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-teal-600 hover:bg-teal-500 text-white transition-colors shadow-sm flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>下载 .svg 文件</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Formatted SVG Code Viewer -->
+          <div class="relative bg-[#F4F5F7] dark:bg-[#08090C] p-4 sm:p-5">
+            <pre class="code-scroll overflow-x-auto text-xs font-mono leading-relaxed text-black/80 dark:text-emerald-300/90"><code id="svg-code-output"></code></pre>
+            <div class="mt-3 pt-3 border-t border-black/[0.06] dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-black/45 dark:text-white/40">
+              <span id="svg-stats">Size: 0 bytes · Elements: 0</span>
+              <span>可直接粘贴进 HTML、React、Figma 或 Illustrator</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- RIGHT COLUMN (4 cols): Parametric Controls & Philosophy Rationale -->
+      <div class="lg:col-span-4 space-y-6">
+
+        <!-- 1. Interactive Rule Parameter Inspector -->
+        <div class="rounded-2xl bg-surfaceLight dark:bg-surfaceDark border border-black/[0.07] dark:border-white/[0.08] p-5 space-y-5 shadow-sm">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold flex items-center gap-2">
+                <svg class="w-4 h-4 text-teal-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                <span>规则参数实时微调</span>
+              </h3>
+              <p class="text-xs text-black/50 dark:text-white/45 mt-0.5">调节底层数学变量，SVG 与代码同步演化</p>
+            </div>
+            <button onclick="resetCurrentParams()" class="text-xs font-mono px-2.5 py-1 rounded-lg text-black/55 hover:text-black dark:text-white/50 dark:hover:text-white bg-black/[0.04] dark:bg-white/[0.06] transition-colors">
+              重置
+            </button>
+          </div>
+
+          <!-- Dynamic Sliders Container -->
+          <div id="parametric-controls" class="space-y-4 pt-1"></div>
+        </div>
+
+        <!-- 2. Design Rationale & Philosophy Card -->
+        <div class="rounded-2xl bg-surfaceLight dark:bg-surfaceDark border border-black/[0.07] dark:border-white/[0.08] p-5 space-y-5 shadow-sm">
+          <div class="space-y-1">
+            <span class="text-[11px] font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400">Design Rationale</span>
+            <h3 id="rationale-title" class="text-base font-semibold">设计解码与宇宙观映射</h3>
+          </div>
+
+          <p id="rationale-summary" class="text-xs sm:text-sm text-black/65 dark:text-white/65 leading-relaxed"></p>
+
+          <!-- Generative Math Spec -->
+          <div class="p-3.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] space-y-1.5">
+            <div class="text-[10px] font-mono uppercase tracking-wider text-black/45 dark:text-white/40">底层生成法则 · Generative Rule</div>
+            <div id="rationale-math" class="text-xs font-mono text-teal-700 dark:text-teal-300 leading-relaxed"></div>
+          </div>
+
+          <!-- Three-Layer Phynoma Mapping -->
+          <div class="space-y-3 pt-1">
+            <div class="flex items-start gap-3">
+              <span class="mt-0.5 w-5 h-5 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-mono text-[10px] font-bold flex items-center justify-center flex-shrink-0">N</span>
+              <div class="text-xs leading-relaxed">
+                <span class="font-semibold text-black/85 dark:text-white/85">Nomos（基本法则）：</span>
+                <span id="rationale-nomos" class="text-black/60 dark:text-white/55"></span>
+              </div>
+            </div>
+            <div class="flex items-start gap-3">
+              <span class="mt-0.5 w-5 h-5 rounded-md bg-teal-500/15 text-teal-600 dark:text-teal-400 font-mono text-[10px] font-bold flex items-center justify-center flex-shrink-0">P</span>
+              <div class="text-xs leading-relaxed">
+                <span class="font-semibold text-black/85 dark:text-white/85">Physis（自然演化）：</span>
+                <span id="rationale-physis" class="text-black/60 dark:text-white/55"></span>
+              </div>
+            </div>
+            <div class="flex items-start gap-3">
+              <span class="mt-0.5 w-5 h-5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono text-[10px] font-bold flex items-center justify-center flex-shrink-0">Φ</span>
+              <div class="text-xs leading-relaxed">
+                <span class="font-semibold text-black/85 dark:text-white/85">Phenomena（涌现现象）：</span>
+                <span id="rationale-phenomena" class="text-black/60 dark:text-white/55"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Quick Color Palette Reference -->
+        <div class="rounded-2xl bg-surfaceLight dark:bg-surfaceDark border border-black/[0.07] dark:border-white/[0.08] p-5 space-y-3.5 shadow-sm">
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs font-semibold">品牌渐变色板 · 实时调色</div>
+            <button onclick="resetColors()" class="text-[11px] font-medium text-teal-600 dark:text-teal-400 hover:underline">重置配色</button>
+          </div>
+          <div class="grid grid-cols-4 gap-2">
+            <button onclick="copyHex('#0A0B0E')" class="group text-left space-y-1.5" title="点击复制色值">
+              <div class="h-10 rounded-lg bg-[#0A0B0E] border border-black/15 dark:border-white/15 group-hover:scale-105 transition-transform"></div>
+              <div class="text-[10px] font-mono text-black/55 dark:text-white/50">#0A0B0E</div>
+            </button>
+            <label class="group text-left space-y-1.5 cursor-pointer" title="点击修改起点色 (0%)">
+              <input id="color-stop-0" type="color" value="#6366F1" oninput="updateGradientColor(0, this.value)" class="h-10 w-full rounded-lg cursor-pointer bg-transparent border border-black/10 dark:border-white/15 p-0.5" />
+              <div id="label-stop-0" class="text-[10px] font-mono text-black/55 dark:text-white/50">#6366F1</div>
+            </label>
+            <label class="group text-left space-y-1.5 cursor-pointer" title="点击修改中段色 (52%)">
+              <input id="color-stop-1" type="color" value="#14B8A6" oninput="updateGradientColor(1, this.value)" class="h-10 w-full rounded-lg cursor-pointer bg-transparent border border-black/10 dark:border-white/15 p-0.5" />
+              <div id="label-stop-1" class="text-[10px] font-mono text-black/55 dark:text-white/50">#14B8A6</div>
+            </label>
+            <label class="group text-left space-y-1.5 cursor-pointer" title="点击修改终点色 (100%)">
+              <input id="color-stop-2" type="color" value="#10B981" oninput="updateGradientColor(2, this.value)" class="h-10 w-full rounded-lg cursor-pointer bg-transparent border border-black/10 dark:border-white/15 p-0.5" />
+              <div id="label-stop-2" class="text-[10px] font-mono text-black/55 dark:text-white/50">#10B981</div>
+            </label>
+          </div>
+          <button onclick="copyBrandConfig()" class="w-full py-2 px-3 rounded-xl text-xs font-medium bg-teal-500/15 hover:bg-teal-500/25 text-teal-700 dark:text-teal-300 border border-teal-500/30 transition-colors">
+            复制当前参数与配色到 brand.config.json
+          </button>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== BRAND MANIFESTO FOOTER ==================== -->
+  <footer class="mt-12 border-t border-black/[0.06] dark:border-white/[0.07] py-8 px-4 text-center">
+    <p class="text-xs sm:text-sm text-black/55 dark:text-white/50 tracking-wide">
+      “几条基本规则，演化出整个宇宙；顺应自然的法则，才能抵达真正的智能。”
+    </p>
+    <p class="mt-2 text-[11px] font-mono text-black/35 dark:text-white/30 tracking-[0.2em] uppercase">
+      PHYNOMA · NATURAL INTELLIGENCE · BRAND IDENTITY GUIDELINES
+    </p>
+  </footer>
+
+  <!-- ==================== NON-BLOCKING TOAST NOTIFICATION ==================== -->
+  <div id="toast-container" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none"></div>
+
+  <!-- ==================== STUDIO LOGIC & SVG GENERATORS ==================== -->
+  <script>
+    /**
+     * Global State for the Phynoma Minimalist SVG Logo Studio
+     */
+    const DEFAULT_PARAMS = {
+      phi: {
+        strokeWidth: 5,
+        unfoldSweep: 174,
+        coreRadius: 6,
+      },
+      conway: {
+        morphIntensity: 100,
+        gridGap: 5.5,
+        highlightEmergent: true,
+      },
+      fractal: {
+        iterations: 3,
+        tiltAngle: 18,
+        strokeWidth: 6,
+        showOrigin: true,
+      }
+    };
+
+    const DEFAULT_COLORS = ['#6366F1', '#14B8A6', '#10B981'];
+
+    const state = {
+      concept: 'phi',          // 'phi' | 'conway' | 'fractal'
+      theme: 'dark',           // 'dark' | 'light'
+      colorMode: 'gradient',   // 'mono' | 'gradient'
+      exportTarget: 'icon',    // 'icon' | 'lockup'
+      showGrid: true,
+      gradientColors: [...DEFAULT_COLORS],
+      params: JSON.parse(JSON.stringify(DEFAULT_PARAMS))
+    };
+
+    /**
+     * Metadata & Philosophy Rationale for Each Concept
+     */
+    const CONCEPTS = {
+      phi: {
+        badge: 'SCHEME 01 · GOLDEN PHI',
+        title: '黄金涌现 (Golden Phi / Unfold)',
+        filename: 'phynoma-golden-phi',
+        summary: '将代表自然黄金法则的希腊字母 Φ 与品牌首字母 P 熔于一炉。仅以 1 个中心奇点与遵循 13 : 21 : 34 斐波那契黄金比例的同心圆弧构成，视觉由内而外逐层展开，兼具建筑几何的冷静秩序与宇宙演化的开阔张力。',
+        math: 'd₀ = 13 (原点) → r₁ = 21 (内环) → r₂ = 34 (外环)\n比值 r₁/d₀ = 1.615 ≈ φ，r₂/r₁ = 1.619 ≈ φ',
+        nomos: '中心实心原点与左侧垂直主轴，象征宇宙最初确立的极简物理常数与不变公理。',
+        physis: '主轴顺势弯曲为 270° 内环，代表规则在时间维度上的自发迭代与闭合生长。',
+        phenomena: '外侧以黄金比例扩张的开放弧线与余波，寓意由简单规则涌现出的无尽复杂智能。'
+      },
+      conway: {
+        badge: 'SCHEME 02 · AXIOM GRID',
+        title: '规则演化矩阵 (Axiom to Life / Conway Grid)',
+        filename: 'phynoma-axiom-grid',
+        summary: '致敬数学家康威的“生命游戏（Game of Life）”与元胞自动机理论——极简离散规则足以诞生复杂的生命实体。标志由 8 个精准排布的网格单元组成上升形态的 P 与滑翔机（Glider）轨迹，呈现从冰冷无机方格到有机生命圆点的平滑蜕变。',
+        math: '3×4 离散矩阵（8 个 <rect>）\nrx(r, c) = (cellSize / 2) × normDist(r, c) × morph',
+        nomos: '左下角 0° 锐角正方形锚点，代表不可动摇、冰冷精确的底层离散物理规则。',
+        physis: '沿对角线向上向右逐阶递增的圆角曲率，具象化规则在交互中逐步演化出柔软适应性。',
+        phenomena: '右上角蜕变为完全纯圆的独立涌现节点，如脱离网格束缚的生命体与意识火花。'
+      },
+      fractal: {
+        badge: 'SCHEME 03 · FIRST PRINCIPLE',
+        title: '第一性分形展开 (First Principle / Rule-Generated Loop)',
+        filename: 'phynoma-rule-loop',
+        summary: '真正意义上的“代码即标志”。整个徽章并非手工描摹，而是由 1 个标准圆角胶囊几何体绕中心原点按等分旋转角（360°/N）与法则偏转角迭代生成。它在中心自然编织出充满生命力的光圈与星云种子，拖动下方滑块即可亲历极简规则如何衍生万象。',
+        math: '单一图元 rect(24×44, rx=12)\n迭代法则：∀ k ∈ [0, N-1], R(k·360°/N) ∘ R_local(θ)',
+        nomos: '中心原点与唯一的圆角胶囊基础定义，全篇仅存在这一条极简几何公理。',
+        physis: '通过等角旋转与统一偏转角反复叠加，自下而上地产生对称性与动态流向。',
+        phenomena: '线条交织处自然浮现出中心多边形负空间光圈，展现出类似原子轨道与植物叶序的涌现之美。'
+      }
+    };
+
+    /**
+     * Precision Math Helper: Polar to Cartesian on 100x100 ViewBox
+     */
+    function polarToCartesian(cx, cy, r, angleDeg) {
+      const rad = (angleDeg * Math.PI) / 180;
+      return {
+        x: +(cx + r * Math.cos(rad)).toFixed(2),
+        y: +(cy + r * Math.sin(rad)).toFixed(2)
+      };
+    }
+
+    /**
+     * Precision Math Helper: SVG Clockwise Arc Path String
+     */
+    function describeClockwiseArc(cx, cy, r, startDeg, sweepDeg) {
+      const endDeg = startDeg + sweepDeg;
+      const start = polarToCartesian(cx, cy, r, startDeg);
+      const end = polarToCartesian(cx, cy, r, endDeg);
+      const largeArcFlag = sweepDeg > 180 ? 1 : 0;
+      return `M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArcFlag} 1 ${end.x} ${end.y}`;
+    }
+
+    /**
+     * Returns clean SVG <defs> gradient block if in gradient mode,
+     * with unique ID prefix to avoid DOM gradient ID collisions across multiple previews.
+     */
+    function buildGradientDefs(gradId, isStandalone = false) {
+      const indent = isStandalone ? '  ' : '';
+      const [c0, c1, c2] = state.gradientColors;
+      return `${indent}<defs>
+${indent}  <linearGradient id="${gradId}" x1="14" y1="86" x2="86" y2="14" gradientUnits="userSpaceOnUse">
+${indent}    <stop offset="0%" stop-color="${c0}"/>
+${indent}    <stop offset="52%" stop-color="${c1}"/>
+${indent}    <stop offset="100%" stop-color="${c2}"/>
+${indent}  </linearGradient>
+${indent}</defs>`;
+    }
+
+    /**
+     * Resolves active stroke/fill paint string based on colorMode & context
+     */
+    function resolvePaint(colorMode, gradId, forceColor = null) {
+      if (forceColor) return forceColor;
+      if (colorMode === 'gradient') return `url(#${gradId})`;
+      return 'currentColor';
+    }
+
+    /**
+     * Generates the inner geometric SVG primitives for a given concept
+     */
+    function buildConceptPrimitives(conceptKey, gradId, options = {}) {
+      const cMode = options.colorMode || state.colorMode;
+      const forceColor = options.forceColor || null;
+      const paint = resolvePaint(cMode, gradId, forceColor);
+      const p = state.params[conceptKey];
+
+      if (conceptKey === 'phi') {
+        // Concept 1: Golden Phi / Unfold (Fibonacci 13 : 21 : 34)
+        const sw = p.strokeWidth;
+        const rCore = p.coreRadius;
+        const cx = 45;
+        const cy = 48;
+        const r1 = 21;
+        const r2 = 34;
+
+        // Main outer golden arc aligned cleanly above stem x=24 (232 deg)
+        const outerMainPath = describeClockwiseArc(cx, cy, r2, 232, p.unfoldSweep);
+        // Resonant emergent harmonic arc continuing along the exact golden orbit
+        const echoStart = 232 + p.unfoldSweep + 18;
+        const outerEchoPath = describeClockwiseArc(cx, cy, r2, echoStart, 22);
+
+        return {
+          elementCount: 4,
+          body: [
+            `  <circle cx="${cx}" cy="${cy}" r="${rCore}" fill="${paint}"/>`,
+            `  <path d="M 24 85 L 24 48 A ${r1} ${r1} 0 1 1 ${cx} ${cy + r1}" stroke="${paint}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`,
+            `  <path d="${outerMainPath}" stroke="${paint}" stroke-width="${sw}" stroke-linecap="round"/>`,
+            `  <path d="${outerEchoPath}" stroke="${paint}" stroke-width="${sw}" stroke-linecap="round"/>`
+          ].join('\n')
+        };
+      }
+
+      if (conceptKey === 'conway') {
+        // Concept 2: Rule Evolution Matrix (8 cells in 3x4 ascending P / Glider silhouette)
+        const gap = p.gridGap;
+        const morphFactor = p.morphIntensity / 100;
+        const totalH = 80;
+        const cellSize = +((totalH - 3 * gap) / 4).toFixed(2);
+        const totalW = +(3 * cellSize + 2 * gap).toFixed(2);
+        const startX = +((100 - totalW) / 2).toFixed(2);
+        const startY = 10;
+
+        // 8 cells ordered from bottom-left rigid axiom to top-right emergent circle
+        const cells = [
+          { row: 3, col: 0, morph: 0.00 }, // Rigid physical axiom (Nomos)
+          { row: 2, col: 0, morph: 0.16 },
+          { row: 1, col: 0, morph: 0.36 },
+          { row: 2, col: 1, morph: 0.38 },
+          { row: 0, col: 0, morph: 0.56 },
+          { row: 1, col: 2, morph: 0.76 },
+          { row: 0, col: 1, morph: 0.88 },
+          { row: 0, col: 2, morph: 1.00, emergent: true } // Emergent living spark (Phenomena)
+        ];
+
+        const rects = cells.map(cell => {
+          const x = +(startX + cell.col * (cellSize + gap)).toFixed(2);
+          const y = +(startY + cell.row * (cellSize + gap)).toFixed(2);
+          const rx = +((cellSize / 2) * cell.morph * morphFactor).toFixed(2);
+
+          let cellFill = paint;
+          if (cell.emergent && p.highlightEmergent && !forceColor) {
+            cellFill = cMode === 'gradient' ? '#10B981' : '#14B8A6';
+          }
+
+          const rxAttr = rx > 0 ? ` rx="${rx}"` : '';
+          return `  <rect x="${x}" y="${y}" width="${cellSize}" height="${cellSize}"${rxAttr} fill="${cellFill}"/>`;
+        });
+
+        return {
+          elementCount: cells.length,
+          body: rects.join('\n')
+        };
+      }
+
+      if (conceptKey === 'fractal') {
+        // Concept 3: First Principle / Rule-Generated Loop
+        const n = p.iterations;
+        const tilt = p.tiltAngle;
+        const sw = p.strokeWidth;
+        const showOrigin = p.showOrigin;
+
+        const lines = [];
+        if (showOrigin) {
+          lines.push(`  <circle cx="50" cy="50" r="4.5" fill="${paint}"/>`);
+        }
+
+        lines.push(`  <g stroke="${paint}" stroke-width="${sw}">`);
+        for (let i = 0; i < n; i++) {
+          const rot = +((i * 360) / n).toFixed(1);
+          const transformStr = tilt === 0
+            ? `rotate(${rot} 50 50)`
+            : `rotate(${rot} 50 50) rotate(${tilt} 50 36)`;
+          lines.push(`    <rect x="38" y="14" width="24" height="44" rx="12" transform="${transformStr}"/>`);
+        }
+        lines.push(`  </g>`);
+
+        return {
+          elementCount: n + (showOrigin ? 1 : 0),
+          body: lines.join('\n')
+        };
+      }
+
+      return { elementCount: 0, body: '' };
+    }
+
+    /**
+     * Generates a complete standalone Icon SVG string
+     */
+    function generateIconSVG(conceptKey, gradId, options = {}) {
+      const cMode = options.colorMode || state.colorMode;
+      const forceColor = options.forceColor || null;
+      const isExport = Boolean(options.isExport);
+      const { body, elementCount } = buildConceptPrimitives(conceptKey, gradId, { colorMode: cMode, forceColor });
+
+      // For exported monochrome files, optionally resolve concrete hex or keep currentColor
+      const defsBlock = (cMode === 'gradient' && !forceColor)
+        ? `\n${buildGradientDefs(gradId, true)}`
+        : '';
+
+      const sizeAttr = isExport ? '' : ' width="100%" height="100%"';
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"${sizeAttr} fill="none">${defsBlock}\n${body}\n</svg>`;
+      return { svg, elementCount };
+    }
+
+    /**
+     * Generates a complete standalone Horizontal Lockup SVG string (420x100)
+     */
+    function generateLockupSVG(conceptKey, gradId) {
+      const cMode = state.colorMode;
+      const isDark = state.theme === 'dark';
+      const textPrimary = isDark ? '#F4F5F7' : '#0E1015';
+      const textMuted = isDark ? '#8A8F98' : '#5E646E';
+      const iconForceColor = cMode === 'mono' ? textPrimary : null;
+
+      const { body, elementCount } = buildConceptPrimitives(conceptKey, gradId, {
+        colorMode: cMode,
+        forceColor: iconForceColor
+      });
+
+      const defsBlock = cMode === 'gradient'
+        ? `\n${buildGradientDefs(gradId, true)}`
+        : '';
+
+      const indentedBody = body.split('\n').map(line => `  ${line}`).join('\n');
+
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 430 100" fill="none">${defsBlock}
+  <!-- Emblem Icon -->
+  <g transform="translate(8, 8) scale(0.84)">
+${indentedBody}
+  </g>
+  <!-- Wordmark -->
+  <text x="114" y="54" fill="${textPrimary}" font-family="'Space Grotesk', 'Inter', -apple-system, sans-serif" font-size="36" font-weight="700" letter-spacing="7">PHYNOMA</text>
+  <text x="116" y="76" fill="${textMuted}" font-family="'Inter', -apple-system, sans-serif" font-size="11" font-weight="500" letter-spacing="3.6">NATURAL INTELLIGENCE · 自然智能</text>
+</svg>`;
+
+      return { svg, elementCount: elementCount + 2 };
+    }
+
+    /**
+     * Renders Parametric Sliders tailored to the currently active concept
+     */
+    function renderParametricControls() {
+      const container = document.getElementById('parametric-controls');
+      const key = state.concept;
+      const p = state.params[key];
+      let html = '';
+
+      if (key === 'phi') {
+        html = `
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs">
+              <span class="text-black/75 dark:text-white/75 font-medium">线条粗细 · Stroke Width</span>
+              <span class="font-mono text-teal-600 dark:text-teal-400" id="val-phi-stroke">${p.strokeWidth}px</span>
+            </div>
+            <input type="range" class="studio-slider" min="4.5" max="9" step="0.5" value="${p.strokeWidth}"
+              oninput="updateParam('phi', 'strokeWidth', parseFloat(this.value))" />
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs">
+              <span class="text-black/75 dark:text-white/75 font-medium">黄金外环展开角 · Unfold Sweep</span>
+              <span class="font-mono text-teal-600 dark:text-teal-400" id="val-phi-sweep">${p.unfoldSweep}°</span>
+            </div>
+            <input type="range" class="studio-slider" min="120" max="205" step="1" value="${p.unfoldSweep}"
+              oninput="updateParam('phi', 'unfoldSweep', parseInt(this.value, 10))" />
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs">
+              <span class="text-black/75 dark:text-white/75 font-medium">中心公理奇点 · Axiom Core</span>
+              <span class="font-mono text-teal-600 dark:text-teal-400" id="val-phi-core">r = ${p.coreRadius}</span>
+            </div>
+            <input type="range" class="studio-slider" min="4" max="8.5" step="0.5" value="${p.coreRadius}"
+              oninput="updateParam('phi', 'coreRadius', parseFloat(this.value))" />
+          </div>
+        `;
+      } else if (key === 'conway') {
+        html = `
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs">
+              <span class="text-black/75 dark:text-white/75 font-medium">生命演化圆角梯度 · Evolution Morph</span>
+              <span class="font-mono text-teal-600 dark:text-teal-400" id="val-conway-morph">${p.morphIntensity}%</span>
+            </div>
+            <input type="range" class="studio-slider" min="0" max="100" step="5" value="${p.morphIntensity}"
+              oninput="updateParam('conway', 'morphIntensity', parseInt(this.value, 10))" />
+            <div class="flex justify-between text-[10px] font-mono text-black/40 dark:text-white/35">
+              <span>纯刚性方格</span>
+              <span>演化为有机圆</span>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs">
+              <span class="text-black/75 dark:text-white/75 font-medium">元胞网格间距 · Grid Gap</span>
+              <span class="font-mono text-teal-600 dark:text-teal-400" id="val-conway-gap">${p.gridGap}u</span>
+            </div>
+            <input type="range" class="studio-slider" min="3" max="8" step="0.5" value="${p.gridGap}"
+              oninput="updateParam('conway', 'gridGap', parseFloat(this.value))" />
+          </div>
+
+          <div class="pt-1 flex items-center justify-between">
+            <span class="text-xs text-black/75 dark:text-white/75 font-medium">涌现节点微光高亮 · Emergent Spark</span>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" class="sr-only peer" ${p.highlightEmergent ? 'checked' : ''}
+                onchange="updateParam('conway', 'highlightEmergent', this.checked)" />
+              <div class="w-9 h-5 bg-black/15 dark:bg-white/15 rounded-full peer peer-checked:bg-teal-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+            </label>
+          </div>
+        `;
+      } else if (key === 'fractal') {
+        html = `
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs">
+              <span class="text-black/75 dark:text-white/75 font-medium">规则迭代阶数 · Iterations (N)</span>
+              <span class="font-mono text-teal-600 dark:text-teal-400" id="val-fractal-n">N = ${p.iterations} (${+(360 / p.iterations).toFixed(0)}°)</span>
+            </div>
+            <input type="range" class="studio-slider" min="3" max="6" step="1" value="${p.iterations}"
+              oninput="updateParam('fractal', 'iterations', parseInt(this.value, 10))" />
+            <div class="flex justify-between text-[10px] font-mono text-black/40 dark:text-white/35">
+              <span>3阶 · 三体轨道</span>
+              <span>4阶</span>
+              <span>5阶</span>
+              <span>6阶 · 蜂巢</span>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs">
+              <span class="text-black/75 dark:text-white/75 font-medium">轨道偏转法则 · Rule Tilt</span>
+              <span class="font-mono text-teal-600 dark:text-teal-400" id="val-fractal-tilt">${p.tiltAngle}°</span>
+            </div>
+            <input type="range" class="studio-slider" min="0" max="45" step="1" value="${p.tiltAngle}"
+              oninput="updateParam('fractal', 'tiltAngle', parseInt(this.value, 10))" />
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs">
+              <span class="text-black/75 dark:text-white/75 font-medium">线条粗细 · Stroke Width</span>
+              <span class="font-mono text-teal-600 dark:text-teal-400" id="val-fractal-stroke">${p.strokeWidth}px</span>
+            </div>
+            <input type="range" class="studio-slider" min="4" max="8.5" step="0.5" value="${p.strokeWidth}"
+              oninput="updateParam('fractal', 'strokeWidth', parseFloat(this.value))" />
+          </div>
+
+          <div class="pt-1 flex items-center justify-between">
+            <span class="text-xs text-black/75 dark:text-white/75 font-medium">中心起源奇点 · Origin Seed</span>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" class="sr-only peer" ${p.showOrigin ? 'checked' : ''}
+                onchange="updateParam('fractal', 'showOrigin', this.checked)" />
+              <div class="w-9 h-5 bg-black/15 dark:bg-white/15 rounded-full peer peer-checked:bg-teal-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+            </label>
+          </div>
+        `;
+      }
+
+      container.innerHTML = html;
+    }
+
+    /**
+     * Updates a specific parameter value and re-renders SVGs live without rebuilding sliders
+     */
+    function updateParam(conceptKey, paramName, value) {
+      state.params[conceptKey][paramName] = value;
+
+      // Update live numeric readout badges smoothly
+      const p = state.params[conceptKey];
+      if (conceptKey === 'phi') {
+        const elS = document.getElementById('val-phi-stroke');
+        const elW = document.getElementById('val-phi-sweep');
+        const elC = document.getElementById('val-phi-core');
+        if (elS) elS.textContent = `${p.strokeWidth}px`;
+        if (elW) elW.textContent = `${p.unfoldSweep}°`;
+        if (elC) elC.textContent = `r = ${p.coreRadius}`;
+      } else if (conceptKey === 'conway') {
+        const elM = document.getElementById('val-conway-morph');
+        const elG = document.getElementById('val-conway-gap');
+        if (elM) elM.textContent = `${p.morphIntensity}%`;
+        if (elG) elG.textContent = `${p.gridGap}u`;
+      } else if (conceptKey === 'fractal') {
+        const elN = document.getElementById('val-fractal-n');
+        const elT = document.getElementById('val-fractal-tilt');
+        const elS = document.getElementById('val-fractal-stroke');
+        if (elN) elN.textContent = `N = ${p.iterations} (${+(360 / p.iterations).toFixed(0)}°)`;
+        if (elT) elT.textContent = `${p.tiltAngle}°`;
+        if (elS) elS.textContent = `${p.strokeWidth}px`;
+      }
+
+      renderAllSVGs();
+    }
+
+    /**
+     * Resets active concept's parameters to crisp defaults
+     */
+    function resetCurrentParams() {
+      state.params[state.concept] = JSON.parse(JSON.stringify(DEFAULT_PARAMS[state.concept]));
+      renderParametricControls();
+      renderAllSVGs();
+      showToast('已重置当前方案的数学基准参数');
+    }
+
+    /**
+     * Switches active Logo Concept
+     */
+    function selectConcept(conceptKey) {
+      state.concept = conceptKey;
+      updateConceptCardStyles();
+      renderParametricControls();
+      renderRationale();
+      renderAllSVGs();
+    }
+
+    /**
+     * Switches Global Theme (Dark Obsidian vs Pure Light)
+     */
+    function setTheme(theme) {
+      state.theme = theme;
+      const htmlEl = document.documentElement;
+      if (theme === 'dark') {
+        htmlEl.classList.add('dark');
+      } else {
+        htmlEl.classList.remove('dark');
+      }
+      updateHeaderControls();
+      toggleGridOverlay();
+      renderAllSVGs();
+    }
+
+    /**
+     * Switches Global Color Mode (Monochrome vs Teal-Indigo Gradient)
+     */
+    function setColorMode(mode) {
+      state.colorMode = mode;
+      updateHeaderControls();
+      renderAllSVGs();
+    }
+
+    /**
+     * Switches Code Export Tab (Icon SVG vs Full Horizontal Lockup SVG)
+     */
+    function setExportTarget(target) {
+      state.exportTarget = target;
+      updateExportTabs();
+      renderSvgCode();
+    }
+
+    /**
+     * Toggles Engineering Grid Background on Main Stage
+     */
+    function toggleGridOverlay() {
+      const checkbox = document.getElementById('toggle-grid');
+      state.showGrid = checkbox ? checkbox.checked : true;
+      const stageCanvas = document.getElementById('stage-canvas');
+      stageCanvas.classList.remove('canvas-grid-dark', 'canvas-grid-light');
+      if (state.showGrid) {
+        stageCanvas.classList.add(state.theme === 'dark' ? 'canvas-grid-dark' : 'canvas-grid-light');
+      }
+    }
+
+    /**
+     * Updates active button visual states in Header
+     */
+    function updateHeaderControls() {
+      const activeCls = 'bg-white dark:bg-[#1E222B] text-black dark:text-white shadow-sm';
+      const inactiveCls = 'text-black/55 dark:text-white/50 hover:text-black dark:hover:text-white';
+
+      const setBtn = (id, isActive) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.className = `px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${isActive ? activeCls : inactiveCls}`;
+      };
+
+      setBtn('btn-theme-dark', state.theme === 'dark');
+      setBtn('btn-theme-light', state.theme === 'light');
+      setBtn('btn-color-mono', state.colorMode === 'mono');
+      setBtn('btn-color-gradient', state.colorMode === 'gradient');
+    }
+
+    /**
+     * Updates active styling for the 3 Concept Selector Cards
+     */
+    function updateConceptCardStyles() {
+      ['phi', 'conway', 'fractal'].forEach(key => {
+        const card = document.getElementById(`card-${key}`);
+        const isActive = state.concept === key;
+        if (isActive) {
+          card.className = 'concept-card group text-left p-5 rounded-2xl border-2 border-teal-500/80 bg-surfaceLight dark:bg-surfaceDark shadow-md shadow-teal-500/5 transition-all duration-200 flex items-center gap-4 focus:outline-none';
+        } else {
+          card.className = 'concept-card group text-left p-5 rounded-2xl border border-black/[0.08] dark:border-white/[0.08] bg-surfaceLight/60 dark:bg-surfaceDark/60 hover:bg-surfaceLight dark:hover:bg-surfaceDarkHover transition-all duration-200 flex items-center gap-4 focus:outline-none';
+        }
+      });
+    }
+
+    /**
+     * Updates Export Code Tabs styling
+     */
+    function updateExportTabs() {
+      const activeCls = 'bg-white dark:bg-[#1E222B] text-black dark:text-white shadow-sm';
+      const inactiveCls = 'text-black/55 dark:text-white/50 hover:text-black dark:hover:text-white';
+
+      const tIcon = document.getElementById('tab-svg-icon');
+      const tLockup = document.getElementById('tab-svg-lockup');
+      tIcon.className = `px-3 py-1 rounded-lg text-xs font-medium transition-all ${state.exportTarget === 'icon' ? activeCls : inactiveCls}`;
+      tLockup.className = `px-3 py-1 rounded-lg text-xs font-medium transition-all ${state.exportTarget === 'lockup' ? activeCls : inactiveCls}`;
+    }
+
+    /**
+     * Updates Design Rationale Card text for active concept
+     */
+    function renderRationale() {
+      const meta = CONCEPTS[state.concept];
+      document.getElementById('stage-badge').textContent = meta.badge;
+      document.getElementById('stage-title').textContent = meta.title;
+      document.getElementById('rationale-summary').textContent = meta.summary;
+      document.getElementById('rationale-math').innerHTML = meta.math.replace(/\n/g, '<br/>');
+      document.getElementById('rationale-nomos').textContent = meta.nomos;
+      document.getElementById('rationale-physis').textContent = meta.physis;
+      document.getElementById('rationale-phenomena').textContent = meta.phenomena;
+    }
+
+    /**
+     * Renders every SVG instance across the page with unique gradient IDs
+     */
+    function renderAllSVGs() {
+      const active = state.concept;
+
+      // 1. Render all 3 Concept Selector Thumbnails
+      ['phi', 'conway', 'fractal'].forEach(key => {
+        const el = document.getElementById(`thumb-${key}`);
+        if (el) {
+          el.innerHTML = generateIconSVG(key, `grad-thumb-${key}`).svg;
+        }
+      });
+
+      // 2. Render Header Mini Logo
+      document.getElementById('header-mini-logo').innerHTML = generateIconSVG(active, 'grad-header').svg;
+
+      // 3. Render Main Stage Previews (Horizontal, Stacked, Pure Emblem)
+      document.getElementById('preview-horizontal-icon').innerHTML = generateIconSVG(active, 'grad-horiz').svg;
+      document.getElementById('preview-stacked-icon').innerHTML = generateIconSVG(active, 'grad-stack').svg;
+      document.getElementById('preview-pure-icon').innerHTML = generateIconSVG(active, 'grad-pure').svg;
+
+      // 4. Render Scale Stress Test & Favicon Mockup
+      // App Icon sits on dark squircle always, so in mono mode force crisp white
+      const appIconForceColor = state.colorMode === 'mono' ? '#FFFFFF' : null;
+      document.getElementById('scale-128').innerHTML = generateIconSVG(active, 'grad-s128', { forceColor: appIconForceColor }).svg;
+      document.getElementById('scale-48').innerHTML = generateIconSVG(active, 'grad-s48').svg;
+      document.getElementById('scale-32').innerHTML = generateIconSVG(active, 'grad-s32').svg;
+      document.getElementById('scale-16').innerHTML = generateIconSVG(active, 'grad-s16').svg;
+      document.getElementById('favicon-preview').innerHTML = generateIconSVG(active, 'grad-fav').svg;
+
+      // 5. Render Exportable Clean SVG Code
+      renderSvgCode();
+    }
+
+    /**
+     * Computes & Displays the Raw Standalone SVG Code
+     */
+    function getExportableSVGData() {
+      const active = state.concept;
+      if (state.exportTarget === 'lockup') {
+        return generateLockupSVG(active, 'phynoma-brand-grad');
+      }
+      return generateIconSVG(active, 'phynoma-brand-grad', { isExport: true });
+    }
+
+    function renderSvgCode() {
+      const { svg, elementCount } = getExportableSVGData();
+      const codeEl = document.getElementById('svg-code-output');
+      codeEl.textContent = svg;
+
+      const bytes = new Blob([svg]).size;
+      document.getElementById('svg-stats').textContent = `Size: ${bytes} bytes · Primitives: ${elementCount} · Pure Vector`;
+    }
+
+    /**
+     * Reliable Clipboard Copy using execCommand('copy') for iframe compatibility
+     */
+    function copyTextReliable(text) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.top = '-9999px';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        return ok;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    /**
+     * Copies current clean SVG code to clipboard
+     */
+    function copySvgCode() {
+      const { svg } = getExportableSVGData();
+      const success = copyTextReliable(svg);
+      if (success) {
+        const label = state.exportTarget === 'lockup' ? '横版完整 SVG' : '纯图形 SVG';
+        showToast(`已复制 ${label} 源代码到剪贴板`);
+      } else {
+        showToast('复制失败，请手动选中代码框内容复制', true);
+      }
+    }
+
+    /**
+     * Copies a brand hex color token
+     */
+    function copyHex(hex) {
+      if (copyTextReliable(hex)) {
+        showToast(`已复制品牌色值 ${hex}`);
+      }
+    }
+
+    function updateGradientColor(index, hex) {
+      const normalized = hex.toUpperCase();
+      state.gradientColors[index] = normalized;
+      const labelEl = document.getElementById(`label-stop-${index}`);
+      if (labelEl) labelEl.textContent = normalized;
+      renderAllSVGs();
+    }
+
+    function resetColors() {
+      state.gradientColors = [...DEFAULT_COLORS];
+      DEFAULT_COLORS.forEach((hex, idx) => {
+        const inputEl = document.getElementById(`color-stop-${idx}`);
+        const labelEl = document.getElementById(`label-stop-${idx}`);
+        if (inputEl) inputEl.value = hex;
+        if (labelEl) labelEl.textContent = hex;
+      });
+      renderAllSVGs();
+      showToast('已重置品牌渐变配色');
+    }
+
+    function copyBrandConfig() {
+      const p = state.params.phi;
+      const [c0, c1, c2] = state.gradientColors;
+      const snippet = JSON.stringify({
+        geometry: {
+          strokeWidth: p.strokeWidth,
+          unfoldSweep: p.unfoldSweep,
+          coreRadius: p.coreRadius
+        },
+        colors: {
+          gradient: {
+            darkStops: [
+              { offset: '0%', color: c0 },
+              { offset: '52%', color: c1 },
+              { offset: '100%', color: c2 }
+            ]
+          }
+        }
+      }, null, 2);
+      if (copyTextReliable(snippet)) {
+        showToast('已复制参数与配色 JSON，粘贴到 logo/brand.config.json 后运行 python scripts/generate_logo.py');
+      }
+    }
+    /**
+     * Downloads standalone .svg file directly
+     */
+    function downloadSvgFile() {
+      try {
+        const { svg } = getExportableSVGData();
+        const meta = CONCEPTS[state.concept];
+        const suffix = state.exportTarget === 'lockup' ? 'lockup' : 'icon';
+        const colorTag = state.colorMode === 'gradient' ? 'color' : 'mono';
+        const filename = `${meta.filename}-${suffix}-${colorTag}.svg`;
+
+        const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+        showToast(`正在下载矢量文件 ${filename}`);
+      } catch (err) {
+        showToast('下载遇到问题，请尝试一键复制 SVG 代码', true);
+      }
+    }
+
+    /**
+     * Non-blocking sleek toast notification (replaces native alert)
+     */
+    let toastTimeout = null;
+    function showToast(message, isError = false) {
+      const container = document.getElementById('toast-container');
+      container.innerHTML = `
+        <div class="toast-enter pointer-events-auto flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-medium shadow-xl border ${
+          isError
+            ? 'bg-red-950/95 text-red-100 border-red-500/30'
+            : 'bg-[#12151C]/95 dark:bg-white text-white dark:text-[#0A0B0E] border-white/10 dark:border-black/10'
+        }">
+          <span class="w-2 h-2 rounded-full ${isError ? 'bg-red-400' : 'bg-teal-400'}"></span>
+          <span>${message}</span>
+        </div>
+      `;
+      if (toastTimeout) clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        container.innerHTML = '';
+      }, 2600);
+    }
+
+    /**
+     * Bootstraps the studio on initial load
+     */
+    window.addEventListener('DOMContentLoaded', () => {
+      updateHeaderControls();
+      updateConceptCardStyles();
+      updateExportTabs();
+      toggleGridOverlay();
+      renderParametricControls();
+      renderRationale();
+      renderAllSVGs();
+    });
+  </script>
+</body>
+</html>

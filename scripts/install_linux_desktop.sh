@@ -35,7 +35,7 @@ cat >"$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Phynoma
-GenericName=Multi-Agent Studio
+GenericName=Phynoma
 Comment=本地优先的多智能体协作工作台
 Exec="$LAUNCH"
 Icon=phynoma

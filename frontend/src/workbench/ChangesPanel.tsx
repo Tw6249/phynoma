@@ -248,7 +248,7 @@ export function ChangesPanel({ active = true }: { active?: boolean }) {
             <div className="flex h-8 shrink-0 items-center gap-2 border-b border-hairline px-3 text-xs">
               <span className="min-w-0 flex-1 truncate font-mono text-muted">{selChange.path}</span>
               {selChange.status !== "deleted" && (
-                <button type="button" onClick={() => wb.openFile(selChange.path)} className="text-accent hover:underline">
+                <button type="button" onClick={() => wb.openFile(selChange.path)} className="shrink-0 whitespace-nowrap text-accent hover:underline">
                   打开文件
                 </button>
               )}

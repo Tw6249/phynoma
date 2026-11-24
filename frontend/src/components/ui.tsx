@@ -30,7 +30,7 @@ export const Button = forwardRef<
       type="button"
       {...rest}
       className={cn(
-        "inline-flex select-none items-center justify-center gap-1.5 rounded-lg font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.97]",
+        "inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.97]",
         "disabled:pointer-events-none disabled:opacity-40",
         size === "sm" && "h-7 px-2.5 text-[12.5px]",
         size === "md" && "h-8 px-3 text-[13px]",
@@ -308,13 +308,14 @@ const PopoverCtx = createContext<PopoverParentCtx | null>(null);
 
 /** 点击触发的浮层：Portal 顶层渲染（永不被父级 overflow-hidden 裁切）+ 视口自动翻转 + 双向进退场动效 */
 export function Popover({
-  trigger, children, align = "left", side = "bottom", className, open: controlled, onOpenChange,
+  trigger, children, align = "left", side = "bottom", className, wrapperClassName, open: controlled, onOpenChange,
 }: {
   trigger: (props: { open: boolean; toggle: () => void }) => ReactNode;
   children: (close: () => void) => ReactNode;
   align?: "left" | "right";
   side?: "bottom" | "top";
   className?: string;
+  wrapperClassName?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
@@ -449,7 +450,7 @@ export function Popover({
   }, [open]);
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className={cn("relative shrink-0", wrapperClassName)}>
       {trigger({ open, toggle: () => setOpen(!open) })}
       {mounted &&
         createPortal(
@@ -465,7 +466,7 @@ export function Popover({
               <div
                 ref={panelRef}
                 className={cn(
-                  "rounded-xl border border-hairline-strong bg-panel shadow-pop",
+                  "max-w-[calc(100vw-16px)] rounded-xl border border-hairline-strong bg-panel shadow-pop",
                   closing
                     ? pos.side === "bottom" ? "animate-popOut" : "animate-popUpOut"
                     : pos.side === "bottom" ? "animate-popIn" : "animate-popUp",

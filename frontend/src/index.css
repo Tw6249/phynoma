@@ -39,14 +39,12 @@
   --hl-attr: #116329;
   --hl-meta: #953800;
 
-  /* Phynoma 品牌数学标识色阶（浅色） */
-  --logo-ring-from: #0f172a;
-  --logo-ring-to: #0d9488;
-  --logo-inner-from: #1e3a5f;
-  --logo-inner-to: #0f766e;
-  --logo-seed-from: #38bdf8;
-  --logo-seed-to: #0d9488;
-  --logo-vesica: rgb(13 148 136 / 0.09);
+  /* Phynoma 品牌标识色阶（浅色，由 scripts/generate_logo.py 同步自 logo/brand.config.json） */
+  /* @logo-tokens-light:start */
+  --logo-grad-start: #4F46E5;
+  --logo-grad-mid: #0D9488;
+  --logo-grad-end: #059669;
+  /* @logo-tokens-light:end */
 }
 
 :root.light {
@@ -90,13 +88,11 @@
     --hl-title: #d2a8ff;
     --hl-attr: #7ee787;
     --hl-meta: #ffa657;
-    --logo-ring-from: #eaf3ff;
-    --logo-ring-to: #5eead4;
-    --logo-inner-from: #bae0ff;
-    --logo-inner-to: #2dd4bf;
-    --logo-seed-from: #7df9ff;
-    --logo-seed-to: #0ea5e9;
-    --logo-vesica: rgb(45 212 191 / 0.13);
+    /* @logo-tokens-dark:start */
+    --logo-grad-start: #6366F1;
+    --logo-grad-mid: #14B8A6;
+    --logo-grad-end: #10B981;
+    /* @logo-tokens-dark:end */
   }
   :root:not(.light)[data-mode="plan"] { --mode-accent: 129 140 248; }
   :root:not(.light)[data-mode="collab"] { --mode-accent: 167 139 250; }
@@ -133,13 +129,11 @@
   --hl-title: #d2a8ff;
   --hl-attr: #7ee787;
   --hl-meta: #ffa657;
-  --logo-ring-from: #eaf3ff;
-  --logo-ring-to: #5eead4;
-  --logo-inner-from: #bae0ff;
-  --logo-inner-to: #2dd4bf;
-  --logo-seed-from: #7df9ff;
-  --logo-seed-to: #0ea5e9;
-  --logo-vesica: rgb(45 212 191 / 0.13);
+  /* @logo-tokens-dark:start */
+  --logo-grad-start: #6366F1;
+  --logo-grad-mid: #14B8A6;
+  --logo-grad-end: #10B981;
+  /* @logo-tokens-dark:end */
 }
 :root.dark[data-mode="plan"] { --mode-accent: 129 140 248; }
 :root.dark[data-mode="collab"] { --mode-accent: 167 139 250; }
@@ -274,6 +268,89 @@ html[data-window-focused="false"] .window-chrome {
 @container (min-width: 540px) {
   .composer-options-summary {
     display: inline;
+  }
+}
+@container (max-width: 460px) {
+  .composer-bar .composer-bar-btn {
+    padding-inline: 0.45rem;
+    gap: 0.25rem;
+    font-size: 12.5px;
+  }
+}
+
+/* 右侧工作台容器查询：按面板自身宽度自适应布局，而非依赖视口宽度 */
+.right-panel-body {
+  container-type: inline-size;
+}
+.hyp-header-meta {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.0625rem;
+}
+.hyp-form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.panel-wide-only {
+  display: none;
+}
+@container (min-width: 420px) {
+  .hyp-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 480px) {
+  .hyp-header-meta {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+}
+@container (min-width: 560px) {
+  .panel-wide-only {
+    display: inline;
+  }
+}
+
+/* 单行可滚动标签条：隐藏原生滚动条并在溢出侧呈现渐隐提示，保持右侧操作按钮常驻可见 */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.tab-scroller {
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+  scroll-padding-inline: 18px;
+}
+.tab-scroller::-webkit-scrollbar {
+  display: none;
+}
+@supports (animation-timeline: scroll()) {
+  .tab-scroller {
+    --fade-size: 20px;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+    animation: tab-reveal-fade-start linear both, tab-hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+}
+@keyframes tab-reveal-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+@keyframes tab-hide-fade-end {
+  from {
+    --fade-end: var(--fade-size);
   }
 }
 

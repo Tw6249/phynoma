@@ -373,7 +373,7 @@ def convert_magpie_group(raw: dict[str, Any]) -> RoutingGroup | None:
 
 
 def extract_magpie_budget(gateway_keys: list[dict[str, Any]] | None) -> BudgetConfig | None:
-    """从 Magpie gatewayKeys / caller-keys.json 中提取 Multi-Agent Studio（或首个有限额 Key）的周期预算。"""
+    """从 Magpie gatewayKeys / caller-keys.json 中提取 Phynoma（或首个有限额 Key）的周期预算。"""
     if not gateway_keys:
         return None
     ordered = sorted(

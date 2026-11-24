@@ -110,7 +110,7 @@ class StdioMcpClient:
             self._rpc_sync("initialize", {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "multiagent-studio", "version": "0.2"},
+                "clientInfo": {"name": "phynoma", "version": "0.2.0"},
             })
             proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
             proc.stdin.flush()

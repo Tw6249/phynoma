@@ -1,7 +1,7 @@
 [project]
-name = "multiagent-studio"
-version = "0.1.0"
-description = "发散 → 评审收敛 → 廉价执行：基于 Magpie 网关的多智能体协作工作台"
+name = "phynoma"
+version = "0.2.0"
+description = "Phynoma — 本地优先的多智能体协作工作台"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",

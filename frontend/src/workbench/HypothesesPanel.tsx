@@ -41,6 +41,7 @@ export function HypothesesPanel({ active = true }: { active?: boolean }) {
   const wsId = wb.workspace?.id ?? null;
   const convId = wb.conversationId;
   const hasScope = !!(wsId || convId);
+  const scopeLabel = wb.workspace ? `工作区 · ${wb.workspace.name}` : convId ? "当前会话" : "未选择作用域";
 
   const load = useCallback(async () => {
     if (!wsId && !convId) {
@@ -151,18 +152,22 @@ export function HypothesesPanel({ active = true }: { active?: boolean }) {
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-line px-3 py-2.5">
-        <div className="flex items-center gap-2">
-          <FlaskConical size={15} className="shrink-0 text-teal-600 dark:text-teal-400" />
-          <span className="text-[13px] font-semibold">科研假设账本</span>
-          <span className="truncate text-[11.5px] text-subtle">
-            {wb.workspace ? `工作区 · ${wb.workspace.name}` : convId ? "当前会话" : "未选择作用域"}
-          </span>
-          <div className="ml-auto flex items-center gap-1">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-start gap-2 pt-0.5">
+            <FlaskConical size={15} className="mt-0.5 shrink-0 text-teal-600 dark:text-teal-400" />
+            <div className="hyp-header-meta flex min-w-0 flex-1">
+              <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-5">科研假设账本</span>
+              <span className="min-w-0 max-w-full truncate text-[11.5px] leading-5 text-subtle" title={scopeLabel}>
+                {scopeLabel}
+              </span>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               title="刷新账本"
               onClick={() => void load()}
-              className="rounded-md p-1 text-subtle hover:bg-hover hover:text-fg"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-subtle hover:bg-hover hover:text-fg"
             >
               <RefreshCw size={13.5} className={cn(loading && "animate-spin")} />
             </button>
@@ -210,7 +215,7 @@ export function HypothesesPanel({ active = true }: { active?: boolean }) {
             placeholder="核心机制假说陈述…"
             className="w-full resize-none rounded-lg border border-line bg-panel px-2.5 py-1.5 outline-none focus:border-fg/30"
           />
-          <div className="grid grid-cols-2 gap-2">
+          <div className="hyp-form-grid grid gap-2">
             <input
               value={prediction}
               onChange={(e) => setPrediction(e.target.value)}
@@ -231,15 +236,15 @@ export function HypothesesPanel({ active = true }: { active?: boolean }) {
             placeholder="证伪死刑线（每行一条，可选）"
             className="w-full resize-none rounded-lg border border-line bg-panel px-2.5 py-1.5 outline-none focus:border-fg/30"
           />
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1">
               {STATUS_ORDER.map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setStatus(st)}
                   className={cn(
-                    "rounded-md border px-2 py-0.5 text-[11.5px]",
+                    "shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11.5px]",
                     status === st ? "border-fg/40 bg-panel font-medium text-fg" : "border-line text-subtle hover:text-fg",
                   )}
                 >
@@ -388,7 +393,7 @@ export function HypothesesPanel({ active = true }: { active?: boolean }) {
                         ))}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                         <Button size="sm" variant="secondary" onClick={() => seedForItem(item)}>
                           <FlaskConical size={12.5} className="text-teal-600 dark:text-teal-400" />
                           发起深挖 / 证伪
@@ -397,7 +402,7 @@ export function HypothesesPanel({ active = true }: { active?: boolean }) {
                           type="button"
                           title="删除记录"
                           onClick={() => void removeItem(item)}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] text-subtle hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11.5px] text-subtle hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
                         >
                           <Trash2 size={12.5} />
                           删除
@@ -431,7 +436,7 @@ function FilterChip({
       type="button"
       onClick={onClick}
       className={cn(
-        "rounded-full px-2 py-0.5 text-[11.5px] transition-colors",
+        "shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11.5px] transition-colors",
         active
           ? "bg-fg font-medium text-bg"
           : badgeCls

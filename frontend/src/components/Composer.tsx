@@ -69,7 +69,7 @@ function findMention(text: string, caret: number): Mention | null {
   return { start: caret - m[1].length - 1, end: caret, query: m[1] };
 }
 
-const BAR_BTN = "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[13px] transition-colors duration-150";
+const BAR_BTN = "composer-bar-btn inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[13px] transition-colors duration-150";
 
 function ComposerImpl(p: Props) {
   const { config, onConfig, onSend, onSteer, running, stopping, onStop, disabled, disabledReason, workspace, seed, codexAvailable } = p;
@@ -454,8 +454,8 @@ function ComposerImpl(p: Props) {
           className="composer-autosize block max-h-[260px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[14.5px] leading-6 outline-none placeholder:text-subtle disabled:opacity-60"
         />
 
-        <div className="composer-bar flex items-center gap-0.5 px-2 pb-2 pt-1">
-          <div className="flex min-w-0 flex-1 items-center gap-0.5">
+        <div className="composer-bar flex flex-wrap items-center justify-between gap-x-1 gap-y-1 px-2 pb-2 pt-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-0.5">
             <PlusMenu workspace={workspace} onAt={insertAt} onBrowse={p.onBrowse}
               onPickImages={() => imgInputRef.current?.click()} />
             <ModeMenu config={config} set={set} />
@@ -463,7 +463,7 @@ function ComposerImpl(p: Props) {
             <OptionsMenu {...p} set={set} codex={!!(workspace && codexAvailable)} />
           </div>
 
-          <div className="ml-1 flex shrink-0 items-center gap-1">
+          <div className="ml-auto flex min-w-0 max-w-full items-center gap-1">
             <ModelMenu config={config} models={p.models} modelsError={p.modelsError} onReloadModels={p.onReloadModels}
               onChange={(lineup) => set({ lineup })} />
             {running ? (
@@ -846,9 +846,10 @@ function ModelMenu({ config, models, modelsError, onReloadModels, onChange }: {
         side="top"
         align="right"
         className="w-[380px]"
+        wrapperClassName="inline-flex min-w-0 max-w-full shrink"
         trigger={({ toggle, open }) => (
           <button type="button" onClick={toggle} title={`智能体模型：${effective.model}${value ? "" : "（同评审）"}`}
-            className={cn(BAR_BTN, "min-w-0", open ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg")}>
+            className={cn(BAR_BTN, "min-w-0 max-w-full shrink sm:max-w-[180px]", open ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg")}>
             <span className="min-w-0 truncate">{roleLabel(effective)}</span>
             <ChevronDown size={12} className="shrink-0 text-subtle" />
           </button>

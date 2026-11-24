@@ -514,7 +514,7 @@ def _responses_input_to_messages(body: dict[str, Any]) -> tuple[list[dict[str, A
 # ---------- 主网关类 ----------
 
 class StudioGateway:
-    """Multi-Agent Studio 统一网关：内置多协议路由器 + 可选外部 Magpie 兼容模式。"""
+    """Phynoma 统一网关：内置多协议路由器 + 可选外部 Magpie 兼容模式。"""
 
     STRUCT_LEVELS = ("strict", "json_object", "prompt")
 

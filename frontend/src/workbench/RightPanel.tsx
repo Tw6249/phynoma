@@ -35,6 +35,7 @@ export function RightPanel() {
   });
   const [draggingTree, setDraggingTree] = useState(false);
   const [visitedTabs, setVisitedTabs] = useState<Set<PanelTab>>(() => new Set([wb.tab]));
+  const [canvasWidth, setCanvasWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1280));
 
   const asideRef = useRef<HTMLElement>(null);
   const panelDragStartRef = useRef(wb.width);
@@ -46,16 +47,25 @@ export function RightPanel() {
   const treeLiveWidthRef = useRef(treeWidth);
   treeLiveWidthRef.current = treeWidth;
 
-  const clampPanelWidth = useCallback((w: number) => {
-    const max = Math.max(360, Math.min(window.innerWidth * 0.72, window.innerWidth - 360));
-    return Math.round(Math.min(max, Math.max(320, w)));
+  const clampPanelWidth = useCallback((w: number, avail?: number) => {
+    const containerW = avail ?? asideRef.current?.parentElement?.clientWidth ?? window.innerWidth;
+    const maxByRatio = containerW * 0.72;
+    const maxKeepingMain = containerW > 640 ? containerW - 320 : containerW - 240;
+    const max = Math.max(260, Math.min(maxByRatio, Math.max(260, maxKeepingMain)));
+    const min = Math.min(320, max);
+    return Math.round(Math.min(max, Math.max(min, w)));
   }, []);
 
-  const clampTreeWidth = useCallback((w: number) => {
-    const panelW = asideRef.current?.offsetWidth ?? wb.width;
-    const max = Math.max(180, Math.min(420, panelW - 180));
-    return Math.round(Math.min(max, Math.max(140, w)));
-  }, [wb.width]);
+  const effectiveWidth = clampPanelWidth(wb.width, canvasWidth);
+
+  const clampTreeWidth = useCallback((w: number, panelWOverride?: number) => {
+    const panelW = panelWOverride ?? asideRef.current?.offsetWidth ?? effectiveWidth;
+    const max = Math.max(140, Math.min(420, panelW - 180));
+    const min = Math.min(140, max);
+    return Math.round(Math.min(max, Math.max(min, w)));
+  }, [effectiveWidth]);
+
+  const effectiveTreeWidth = clampTreeWidth(treeWidth, effectiveWidth);
 
   const setTreeWidth = useCallback((w: number) => {
     const clamped = clampTreeWidth(w);
@@ -63,7 +73,24 @@ export function RightPanel() {
     storageSet(TREE_WIDTH_KEY, String(clamped));
   }, [clampTreeWidth]);
 
+  useEffect(() => {
+    const parent = asideRef.current?.parentElement;
+    const update = () => {
+      const next = parent?.clientWidth || window.innerWidth;
+      if (next > 0) setCanvasWidth(next);
+    };
+    update();
+    const ro = parent && typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    if (ro && parent) ro.observe(parent);
+    window.addEventListener("resize", update);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+
   // 滑动 Tab 指示器测量
+  const tabScrollerRef = useRef<HTMLDivElement>(null);
   const tabListRef = useRef<HTMLDivElement>(null);
   const tabBtnRefs = useRef<Map<PanelTab, HTMLButtonElement>>(new Map());
   const [tabIndicator, setTabIndicator] = useState<{ left: number; width: number; ready: boolean }>({ left: 0, width: 0, ready: false });
@@ -78,6 +105,8 @@ export function RightPanel() {
   useLayoutEffect(() => {
     if (!wb.panelOpen) return;
     measureTab();
+    const activeEl = tabBtnRefs.current.get(wb.tab);
+    activeEl?.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" } as ScrollIntoViewOptions);
     if (!tabAnimatedRef.current) {
       const raf = window.requestAnimationFrame(() => {
         tabAnimatedRef.current = true;
@@ -145,49 +174,66 @@ export function RightPanel() {
           wb.panelOpen ? "border-l border-hairline opacity-100" : "border-l-0 opacity-0",
           !draggingPanel && "transition-[width,opacity] duration-200 ease-spring",
         )}
-        style={{ width: wb.panelOpen ? wb.width : 0 }}
+        style={{ width: wb.panelOpen ? effectiveWidth : 0 }}
       >
-        <div className="app-drag window-chrome flex h-11 shrink-0 items-center border-b border-hairline pl-2">
-          <div ref={tabListRef} className="app-no-drag relative flex items-center gap-0.5 rounded-lg bg-soft/75 p-0.5">
-            {tabIndicator.ready && tabIndicator.width > 0 && (
-              <span
-                aria-hidden
-                className={cn(
-                  "pointer-events-none absolute bottom-0.5 top-0.5 left-0 rounded-md bg-panel shadow-pill dark:ring-1 dark:ring-white/[0.08]",
-                  tabAnimatedRef.current && "transition-[transform,width] duration-200 ease-spring",
-                )}
-                style={{ width: tabIndicator.width, transform: `translate3d(${tabIndicator.left}px, 0, 0)` }}
-              />
-            )}
-            {TABS.map((t) => {
-              const Icon = t.icon;
-              const active = wb.tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  ref={(el) => {
-                    if (el) tabBtnRefs.current.set(t.id, el);
-                    else tabBtnRefs.current.delete(t.id);
-                  }}
-                  type="button"
-                  onClick={() => wb.setTab(t.id)}
+        <div className="app-drag window-chrome flex h-11 shrink-0 items-center gap-1 border-b border-hairline pl-2">
+          <div
+            ref={tabScrollerRef}
+            role="tablist"
+            aria-label="工作台面板"
+            onWheel={(e) => {
+              const el = tabScrollerRef.current;
+              if (!el || el.scrollWidth <= el.clientWidth) return;
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                el.scrollLeft += e.deltaY;
+              }
+            }}
+            className="tab-scroller app-no-drag min-w-0 flex-1 py-1"
+          >
+            <div ref={tabListRef} className="relative inline-flex min-w-max items-center gap-0.5 rounded-lg bg-soft/75 p-0.5">
+              {tabIndicator.ready && tabIndicator.width > 0 && (
+                <span
+                  aria-hidden
                   className={cn(
-                    "relative z-[1] flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] transition-colors duration-150 active:scale-[0.97]",
-                    active ? "font-medium text-fg" : "text-muted hover:text-fg",
+                    "pointer-events-none absolute bottom-0.5 top-0.5 left-0 rounded-md bg-panel shadow-pill dark:ring-1 dark:ring-white/[0.08]",
+                    tabAnimatedRef.current && "transition-[transform,width] duration-200 ease-spring",
                   )}
-                >
-                  <Icon size={13.5} className={cn(active && "text-mode")} />
-                  {t.label}
-                </button>
-              );
-            })}
+                  style={{ width: tabIndicator.width, transform: `translate3d(${tabIndicator.left}px, 0, 0)` }}
+                />
+              )}
+              {TABS.map((t) => {
+                const Icon = t.icon;
+                const active = wb.tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    ref={(el) => {
+                      if (el) tabBtnRefs.current.set(t.id, el);
+                      else tabBtnRefs.current.delete(t.id);
+                    }}
+                    role="tab"
+                    aria-selected={active}
+                    type="button"
+                    onClick={() => wb.setTab(t.id)}
+                    className={cn(
+                      "relative z-[1] flex h-7 shrink-0 snap-start items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[12.5px] transition-colors duration-150 active:scale-[0.97]",
+                      active ? "font-medium text-fg" : "text-muted hover:text-fg",
+                    )}
+                  >
+                    <Icon size={13.5} className={cn("shrink-0", active && "text-mode")} />
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="app-no-drag ml-auto flex h-full items-center pr-1.5">
+          <div className="app-no-drag flex h-full shrink-0 items-center pr-1.5">
             <button
               type="button"
               title="关闭右侧面板"
+              aria-label="关闭右侧面板"
               onClick={() => wb.setPanelOpen(false)}
-              className="rounded-md p-1.5 text-muted transition-colors hover:bg-hover hover:text-fg active:scale-[0.94]"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg active:scale-[0.94]"
             >
               <X size={14.5} />
             </button>
@@ -196,7 +242,7 @@ export function RightPanel() {
         </div>
 
         {/* 标签首次访问时懒加载并保持挂载（浏览器、终端的状态不丢），隐藏标签跳过后台轮询 */}
-        <div className="relative min-h-0 flex-1">
+        <div className="right-panel-body relative min-h-0 flex-1">
           <div className={cn("absolute inset-0 flex", wb.tab !== "files" && "hidden")}>
             {wb.workspace ? (
               <>
@@ -207,7 +253,7 @@ export function RightPanel() {
                     !draggingTree && "transition-[width,opacity] duration-200 ease-spring",
                     treeOpen ? "border-r border-hairline opacity-100" : "border-r-0 opacity-0",
                   )}
-                  style={{ width: treeOpen ? treeWidth : 0 }}
+                  style={{ width: treeOpen ? effectiveTreeWidth : 0 }}
                 >
                   <div className="h-full w-full min-w-[140px]">
                     <FileTree />

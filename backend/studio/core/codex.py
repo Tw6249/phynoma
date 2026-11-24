@@ -130,7 +130,7 @@ def ensure_home(gateway_root: str) -> Path:
     """生成（覆盖）本应用专用的 Codex 配置。"""
     CODEX_HOME.mkdir(parents=True, exist_ok=True)
     lines = [
-        "# 由 Multi-Agent Studio 自动生成，每次运行前覆盖；与 ~/.codex 隔离",
+        "# 由 Phynoma 自动生成，每次运行前覆盖；与 ~/.codex 隔离",
         'model_provider = "studio"',
         'approval_policy = "never"',
     ]

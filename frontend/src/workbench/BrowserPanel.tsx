@@ -111,7 +111,7 @@ export function BrowserPanel() {
             if (host?.openExternal) void host.openExternal(current);
             else window.open(current, "_blank", "noreferrer");
           }}
-          className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg"
+          className="shrink-0 rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg"
         >
           <ExternalLink size={14} />
         </button>
@@ -145,7 +145,7 @@ function NavBtn({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElem
     <button
       type="button"
       {...rest}
-      className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>

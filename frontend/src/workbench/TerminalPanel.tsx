@@ -129,9 +129,9 @@ export function TerminalPanel({ visible }: { visible: boolean }) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#0f1115] text-[#d7dae0]" onClick={() => inputRef.current?.focus()}>
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-white/10 px-3 text-[11px] text-white/50">
-        <TerminalSquare size={13} />
+        <TerminalSquare size={13} className="shrink-0" />
         <span className="min-w-0 flex-1 truncate font-mono" title={ws.path}>{ws.path}</span>
-        <span className="hidden sm:inline">每条命令单独执行（PowerShell），不是交互式终端</span>
+        <span className="panel-wide-only shrink-0 whitespace-nowrap">每条命令单独执行（PowerShell），不是交互式终端</span>
         <button
           type="button"
           title="清屏"
@@ -140,7 +140,7 @@ export function TerminalPanel({ visible }: { visible: boolean }) {
             setEntries((es) => es.filter((x) => x.running));
             setClearedAt(Date.now() / 1000);
           }}
-          className="rounded p-1 hover:bg-white/10 hover:text-white"
+          className="shrink-0 rounded p-1 hover:bg-white/10 hover:text-white"
         >
           <Eraser size={13} />
         </button>

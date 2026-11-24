@@ -119,7 +119,7 @@ class BuiltinSearchClient:
             return "无效 URL：必须以 http:// 或 https:// 开头。"
         r = await self.gateway.http.get(
             url, timeout=20, follow_redirects=True,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; MultiAgentStudio/1.0)"},
+            headers={"User-Agent": "Mozilla/5.0 (compatible; Phynoma/0.2)"},
         )
         r.raise_for_status()
         ctype = (r.headers.get("content-type") or "").lower()

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { AlertTriangle, Code2, ExternalLink, Eye, Globe, Loader2, RotateCw, Save, X } from "lucide-react";
 import { previewUrl } from "../lib/api";
 import { getHost } from "../lib/desktop";
@@ -16,9 +16,27 @@ const isHtml = (p: string) => /\.html?$/i.test(p);
 export function FileTabs() {
   const wb = useWorkbench();
   const dlg = useDialog();
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  useEffect(() => {
+    if (!wb.activePath) return;
+    tabRefs.current
+      .get(wb.activePath)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" } as ScrollIntoViewOptions);
+  }, [wb.activePath]);
+
   if (wb.files.length === 0) return null;
   return (
-    <div className="flex shrink-0 overflow-x-auto border-b border-hairline bg-sidebar/60">
+    <div
+      ref={scrollerRef}
+      onWheel={(e) => {
+        const el = scrollerRef.current;
+        if (!el || el.scrollWidth <= el.clientWidth) return;
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaY;
+      }}
+      className="tab-scroller flex shrink-0 border-b border-hairline bg-sidebar/60"
+    >
       {wb.files.map((f) => {
         const Icon = fileIcon(f.path);
         const active = f.path === wb.activePath;
@@ -26,11 +44,15 @@ export function FileTabs() {
         return (
           <div
             key={f.path}
+            ref={(el) => {
+              if (el) tabRefs.current.set(f.path, el);
+              else tabRefs.current.delete(f.path);
+            }}
             title={f.path}
             onClick={() => wb.setActivePath(f.path)}
             onAuxClick={(e) => e.button === 1 && wb.closeFile(f.path)}
             className={cn(
-              "group flex h-8 max-w-[200px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-hairline pl-2.5 pr-1 text-[12.5px] transition-colors",
+              "group flex h-8 max-w-[200px] shrink-0 snap-start cursor-pointer items-center gap-1.5 border-r border-hairline pl-2.5 pr-1 text-[12.5px] transition-colors",
               active ? "bg-bg text-fg" : "text-muted hover:bg-hover/60",
             )}
           >
@@ -103,18 +125,18 @@ function OneFile({ f }: { f: OpenFile }) {
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2 text-xs">
         <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted" title={f.path}>{f.path}</span>
         {previewable && (
-          <div className="flex h-6 items-center rounded-md border border-line p-0.5">
+          <div className="flex h-6 shrink-0 items-center rounded-md border border-line p-0.5">
             <button
               type="button"
               onClick={() => wb.setMode(f.path, "preview")}
-              className={cn("flex h-5 items-center gap-1 rounded px-1.5", f.mode === "preview" ? "bg-hover text-fg" : "text-muted hover:text-fg")}
+              className={cn("flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5", f.mode === "preview" ? "bg-hover text-fg" : "text-muted hover:text-fg")}
             >
               <Eye size={12} /> 预览
             </button>
             <button
               type="button"
               onClick={() => wb.setMode(f.path, "source")}
-              className={cn("flex h-5 items-center gap-1 rounded px-1.5", f.mode === "source" ? "bg-hover text-fg" : "text-muted hover:text-fg")}
+              className={cn("flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5", f.mode === "source" ? "bg-hover text-fg" : "text-muted hover:text-fg")}
             >
               <Code2 size={12} /> 源码
             </button>
@@ -129,7 +151,7 @@ function OneFile({ f }: { f: OpenFile }) {
               const full = /^https?:\/\//i.test(raw) ? raw : new URL(raw, window.location.origin).toString();
               wb.openBrowser(full);
             }}
-            className="rounded p-1 text-muted hover:bg-hover hover:text-fg"
+            className="shrink-0 rounded p-1 text-muted hover:bg-hover hover:text-fg"
           >
             <Globe size={14} />
           </button>
@@ -145,7 +167,7 @@ function OneFile({ f }: { f: OpenFile }) {
               if (host?.openExternal) void host.openExternal(full);
               else window.open(full, "_blank", "noreferrer");
             }}
-            className="rounded p-1 text-muted hover:bg-hover hover:text-fg"
+            className="shrink-0 rounded p-1 text-muted hover:bg-hover hover:text-fg"
           >
             <ExternalLink size={14} />
           </button>
@@ -159,7 +181,7 @@ function OneFile({ f }: { f: OpenFile }) {
               const abs = `${ws.path.replace(/[\\/]+$/, "")}${sep}${f.path.replace(/\//g, sep)}`;
               void getHost()?.openInEditor?.(abs);
             }}
-            className="flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-muted hover:bg-hover hover:text-fg"
+            className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-[11px] text-muted hover:bg-hover hover:text-fg"
           >
             <Code2 size={12.5} />
             <span>VS Code</span>
@@ -180,7 +202,7 @@ function OneFile({ f }: { f: OpenFile }) {
             }
             void wb.reloadFile(f.path);
           }}
-          className="rounded p-1 text-muted hover:bg-hover hover:text-fg"
+          className="shrink-0 rounded p-1 text-muted hover:bg-hover hover:text-fg"
         >
           <RotateCw size={13} />
         </button>

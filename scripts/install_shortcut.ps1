@@ -1,4 +1,4 @@
-﻿# 在桌面创建「Multi-Agent Studio」快捷方式（双击即 launch.ps1）。删除快捷方式即可撤销。
+﻿# 在桌面创建「Phynoma」快捷方式（双击即 launch.ps1）。删除快捷方式即可撤销。
 $Launch = Join-Path $PSScriptRoot 'launch.ps1'
 $Lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Phynoma.lnk'
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($Lnk)

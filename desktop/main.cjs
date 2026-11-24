@@ -562,6 +562,10 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
+// @phynoma-splash-svg:start
+const SPLASH_LOGO_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" fill=\"none\"><defs><linearGradient id=\"bg\" x1=\"10\" y1=\"90\" x2=\"90\" y2=\"10\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0%\" stop-color=\"#EDF1FF\"/><stop offset=\"50%\" stop-color=\"#F4FDFA\"/><stop offset=\"100%\" stop-color=\"#DFFAF0\"/></linearGradient><radialGradient id=\"hl\" cx=\"30\" cy=\"20\" r=\"65\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0%\" stop-color=\"#FFFFFF\" stop-opacity=\"0.5\"/><stop offset=\"100%\" stop-color=\"#FFFFFF\" stop-opacity=\"0\"/></radialGradient><linearGradient id=\"g\" x1=\"14\" y1=\"86\" x2=\"86\" y2=\"14\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0%\" stop-color=\"#4F46E5\"/><stop offset=\"52%\" stop-color=\"#0D9488\"/><stop offset=\"100%\" stop-color=\"#059669\"/></linearGradient></defs><rect x=\"3\" y=\"3\" width=\"94\" height=\"94\" rx=\"21.62\" fill=\"url(#bg)\" stroke=\"#0F766E\" stroke-opacity=\"0.16\" stroke-width=\"1\"/><rect x=\"3\" y=\"3\" width=\"94\" height=\"94\" rx=\"21.62\" fill=\"url(#hl)\"/><g transform=\"translate(10.00,10.00) scale(0.8)\"><circle cx=\"43.50\" cy=\"48.50\" r=\"6.2\" fill=\"url(#g)\"/><path d=\"M 22.50 85.50 L 22.50 48.50 A 21 21 0 1 1 43.50 69.50\" stroke=\"url(#g)\" stroke-width=\"5.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M 22.57 21.71 A 34 34 0 0 1 67.12 72.96\" stroke=\"url(#g)\" stroke-width=\"5.6\" stroke-linecap=\"round\"/><path d=\"M 58.40 79.06 A 34 34 0 0 1 45.87 82.42\" stroke=\"url(#g)\" stroke-width=\"5.6\" stroke-linecap=\"round\"/></g></svg>";
+// @phynoma-splash-svg:end
+
 function statusPageUrl(mode, title, detail, logPath = "") {
   const dark = nativeTheme.shouldUseDarkColors;
   const bg = dark ? "#0f1013" : "#fcfcfd";
@@ -589,16 +593,19 @@ function statusPageUrl(mode, title, detail, logPath = "") {
 <html lang="zh-CN"><head><meta charset="utf-8"><style>
   body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:24px;box-sizing:border-box;-webkit-app-region:drag}
   .card{max-width:460px;width:100%;border:1px solid ${border};border-radius:14px;padding:26px 28px;background:${cardBg};text-align:center;-webkit-app-region:no-drag}
+  .brand{width:54px;height:54px;margin:0 auto 14px}
+  .brand svg{width:100%;height:100%;display:block}
   h2{margin:0 0 10px;font-size:17px;font-weight:600}
   p{margin:0 0 14px;font-size:13.5px;line-height:1.6;color:${muted}}
   .log{font-size:12px;word-break:break-all}
   code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px}
-  .spinner{width:24px;height:24px;margin:14px auto 2px;border:2.5px solid ${border};border-top-color:#3b82f6;border-radius:50%;animation:spin .8s linear infinite}
+  .spinner{width:24px;height:24px;margin:14px auto 2px;border:2.5px solid ${border};border-top-color:#14b8a6;border-radius:50%;animation:spin .8s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
   .actions{display:flex;justify-content:center;gap:10px;margin-top:16px}
   button{border:none;border-radius:8px;padding:8px 16px;font-size:13px;cursor:pointer;background:#2563eb;color:#fff}
   button.secondary{background:${border};color:${fg}}
 </style></head><body><div class="card">
+  <div class="brand">${SPLASH_LOGO_SVG}</div>
   <h2>${escapeHtml(title)}</h2>
   <p id="status">${escapeHtml(detail)}</p>
   ${logBlock}

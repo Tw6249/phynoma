@@ -1,11 +1,11 @@
-// Magpie Agent 插件：让 Multi-Agent Studio 出现在 Magpie 的 Agents 页。
+// Magpie Agent 插件：让 Phynoma 出现在 Magpie 的 Agents 页。
 // 安装：magpie plugin add ./magpie-plugin/studio.agent.js
 // 连接后 Magpie 把网关地址、专属 Key 与全量模型目录写进 ~/.multiagent-studio/magpie.json，
 // 后端启动时优先读取它（见 backend/studio/core/gateway.py 的 discover）。断开时 Magpie 会还原该文件。
 
 export const agent = {
   id: "multiagent-studio",
-  name: "Multi-Agent Studio",
+  name: "Phynoma",
   bin: "python",
   config: "~/.multiagent-studio/magpie.json",
   model: "default_model",

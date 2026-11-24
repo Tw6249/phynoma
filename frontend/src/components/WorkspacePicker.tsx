@@ -18,6 +18,7 @@ export function WorkspacePicker({ current, workspaces, onPick, onRemove, onBrows
   return (
     <Popover
       className="w-[340px] p-1"
+      wrapperClassName="inline-flex min-w-0 max-w-[220px] shrink"
       trigger={({ open, toggle }) => (
         <button
           type="button"
@@ -25,7 +26,7 @@ export function WorkspacePicker({ current, workspaces, onPick, onRemove, onBrows
           disabled={disabled}
           title={current?.path ?? "选择项目文件夹"}
           className={cn(
-            "flex h-8 max-w-[300px] items-center gap-1.5 rounded-lg px-2 text-[13.5px] transition-colors disabled:opacity-50",
+            "flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 text-[13.5px] transition-colors disabled:opacity-50",
             open ? "bg-hover" : "hover:bg-hover",
           )}
         >

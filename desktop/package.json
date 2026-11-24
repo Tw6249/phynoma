@@ -108,7 +108,7 @@
       "desktop": {
         "entry": {
           "Name": "Phynoma",
-          "Comment": "Local-first Multi-Agent Studio",
+          "Comment": "Phynoma — Local-first Multi-Agent Workspace",
           "StartupWMClass": "Phynoma",
           "Categories": "Development;IDE;Utility;"
         }

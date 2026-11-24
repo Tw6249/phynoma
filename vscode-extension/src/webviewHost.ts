@@ -8,6 +8,10 @@ import { createBridgeScript } from "./webviewBridgeScript";
 
 const STORAGE_STATE_KEY = "phynoma.webviewStorage.v1";
 
+// @phynoma-splash-svg:start
+const SPLASH_LOGO_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" fill=\"none\"><defs><linearGradient id=\"bg\" x1=\"10\" y1=\"90\" x2=\"90\" y2=\"10\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0%\" stop-color=\"#EDF1FF\"/><stop offset=\"50%\" stop-color=\"#F4FDFA\"/><stop offset=\"100%\" stop-color=\"#DFFAF0\"/></linearGradient><radialGradient id=\"hl\" cx=\"30\" cy=\"20\" r=\"65\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0%\" stop-color=\"#FFFFFF\" stop-opacity=\"0.5\"/><stop offset=\"100%\" stop-color=\"#FFFFFF\" stop-opacity=\"0\"/></radialGradient><linearGradient id=\"g\" x1=\"14\" y1=\"86\" x2=\"86\" y2=\"14\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0%\" stop-color=\"#4F46E5\"/><stop offset=\"52%\" stop-color=\"#0D9488\"/><stop offset=\"100%\" stop-color=\"#059669\"/></linearGradient></defs><rect x=\"3\" y=\"3\" width=\"94\" height=\"94\" rx=\"21.62\" fill=\"url(#bg)\" stroke=\"#0F766E\" stroke-opacity=\"0.16\" stroke-width=\"1\"/><rect x=\"3\" y=\"3\" width=\"94\" height=\"94\" rx=\"21.62\" fill=\"url(#hl)\"/><g transform=\"translate(10.00,10.00) scale(0.8)\"><circle cx=\"43.50\" cy=\"48.50\" r=\"6.2\" fill=\"url(#g)\"/><path d=\"M 22.50 85.50 L 22.50 48.50 A 21 21 0 1 1 43.50 69.50\" stroke=\"url(#g)\" stroke-width=\"5.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M 22.57 21.71 A 34 34 0 0 1 67.12 72.96\" stroke=\"url(#g)\" stroke-width=\"5.6\" stroke-linecap=\"round\"/><path d=\"M 58.40 79.06 A 34 34 0 0 1 45.87 82.42\" stroke=\"url(#g)\" stroke-width=\"5.6\" stroke-linecap=\"round\"/></g></svg>";
+// @phynoma-splash-svg:end
+
 export type HostEvent =
   | { type: "theme"; isDark: boolean }
   | { type: "workspace"; path: string | null }
@@ -288,12 +292,14 @@ export class PhynomaWebviewController implements vscode.WebviewViewProvider, vsc
       text-align: center;
     }
     .box { max-width: 340px; }
+    .brand { width: 52px; height: 52px; margin: 0 auto 14px; }
+    .brand svg { width: 100%; height: 100%; display: block; }
     .spinner {
       width: 24px;
       height: 24px;
       margin: 0 auto 14px;
       border: 2.5px solid var(--vscode-panel-border, rgba(128,128,128,0.28));
-      border-top-color: var(--vscode-progressBar-background, #3b82f6);
+      border-top-color: var(--vscode-progressBar-background, #14b8a6);
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
     }
@@ -304,6 +310,7 @@ export class PhynomaWebviewController implements vscode.WebviewViewProvider, vsc
 </head>
 <body>
   <div class="box">
+    <div class="brand">${SPLASH_LOGO_SVG}</div>
     <div class="spinner"></div>
     <h3>正在启动 Phynoma</h3>
     <p>首次运行会自动创建独立 Python 环境并安装依赖，请稍候（进度见右下角通知或输出面板「Phynoma」）。</p>
@@ -339,6 +346,8 @@ export class PhynomaWebviewController implements vscode.WebviewViewProvider, vsc
       padding: 20px;
       background: var(--vscode-sideBar-background, rgba(255,255,255,0.03));
     }
+    .brand { width: 44px; height: 44px; margin-bottom: 12px; }
+    .brand svg { width: 100%; height: 100%; display: block; }
     h3 { margin: 0 0 8px; font-size: 15px; }
     p { margin: 0 0 16px; font-size: 13px; line-height: 1.55; opacity: 0.85; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -359,6 +368,7 @@ export class PhynomaWebviewController implements vscode.WebviewViewProvider, vsc
 </head>
 <body>
   <div class="card">
+    <div class="brand">${SPLASH_LOGO_SVG}</div>
     <h3>${escapeHtml(title)}</h3>
     <p>${escapeHtml(detail)}</p>
     <div class="actions">
