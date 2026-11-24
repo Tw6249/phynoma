@@ -75,7 +75,7 @@
 
 - **Windows**：在 [Releases](https://github.com/Tw6249/phynoma/releases) 下载 `Phynoma-*-win-x64-setup.exe`（安装版）、`Phynoma-*-win-x64-portable.exe`（便携版）或 `*-win-arm64-setup.exe`。
 - **macOS**：下载 `Phynoma-*-mac-arm64.dmg`（Apple Silicon）或 `Phynoma-*-mac-x64.dmg`（Intel）；若首次打开提示未签名，在终端执行 `xattr -cr /Applications/Phynoma.app`。
-- **Linux**：下载 `.AppImage`、`sudo apt install ./Phynoma-*.deb` 或 `sudo dnf install ./Phynoma-*.rpm`。
+- **Linux**：下载 `.AppImage`、`sudo apt install ./Phynoma-*.deb` 或 `.tar.gz` 通用压缩包。
 - **VS Code 插件**：下载 `phynoma-*.vsix`（已内置前后端，无需克隆仓库），运行：
   ```bash
   code --install-extension phynoma-*.vsix --force
@@ -123,7 +123,7 @@ powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
 ```bash
 cd desktop && npm install
 npm run build:mac     # macOS: .dmg + .zip (arm64 / x64)
-npm run build:linux   # Linux: .AppImage + .deb + .rpm (x64 / arm64)
+npm run build:linux   # Linux: .AppImage + .deb + .tar.gz (x64 / arm64)
 npm run build:win     # Windows: NSIS 安装包 + Portable
 ```
 

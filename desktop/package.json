@@ -15,13 +15,14 @@
     "start": "node start.cjs",
     "dev": "node start.cjs --dev",
     "pack": "electron-builder --dir",
-    "build:win": "electron-builder --win nsis portable --x64 && electron-builder --win nsis --arm64",
-    "build:mac": "electron-builder --mac",
-    "build:linux": "electron-builder --linux"
+    "build:win": "electron-builder --win nsis portable --x64 --publish never && electron-builder --win nsis --arm64 --publish never",
+    "build:mac": "electron-builder --mac --publish never",
+    "build:linux": "electron-builder --linux --publish never"
   },
   "build": {
     "appId": "dev.phynoma.studio",
     "productName": "Phynoma",
+    "publish": null,
     "artifactName": "Phynoma-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist"
@@ -122,8 +123,8 @@
           "arch": ["x64", "arm64"]
         },
         {
-          "target": "rpm",
-          "arch": ["x64"]
+          "target": "tar.gz",
+          "arch": ["x64", "arm64"]
         }
       ]
     }

@@ -72,31 +72,26 @@ jobs:
             script: build:linux
             artifact: phynoma-desktop-linux
             files: |
-              desktop/dist/*.AppImage
-              desktop/dist/*.deb
-              desktop/dist/*.rpm
+              desktop/dist/Phynoma-*.AppImage
+              desktop/dist/Phynoma-*.deb
+              desktop/dist/Phynoma-*.tar.gz
           - os: macos-latest
             script: build:mac
             artifact: phynoma-desktop-macos
             files: |
-              desktop/dist/*.dmg
-              desktop/dist/*.zip
+              desktop/dist/Phynoma-*.dmg
+              desktop/dist/Phynoma-*.zip
           - os: windows-latest
             script: build:win
             artifact: phynoma-desktop-windows
             files: |
-              desktop/dist/*.exe
+              desktop/dist/Phynoma-*.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install RPM packaging tools (Ubuntu)
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y rpm
       - name: Build frontend
         working-directory: frontend
         run: |
@@ -130,12 +125,14 @@ jobs:
         working-directory: release-assets
         run: |
           ls -lh
-          sha256sum * > SHA256SUMS.txt
+          sha256sum * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt ./SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
@@ -167,7 +164,7 @@ jobs:
             chmod +x Phynoma-*-linux-*.AppImage && ./Phynoma-*-linux-*.AppImage
             ```
           - **Debian / Ubuntu**：`sudo apt install ./Phynoma-*-linux-*.deb`（请确保已安装 `python3-venv`）。
-          - **Fedora / RHEL**：`sudo dnf install ./Phynoma-*-linux-x64.rpm`。
+          - **Fedora / Arch / 通用压缩包**：下载 `Phynoma-*-linux-*.tar.gz`，解压后运行 `./phynoma`。
           - 平铺窗口管理器（Hyprland / i3 / Sway）可传入 `--native-frame` 或设置 `STUDIO_NATIVE_FRAME=1`。
 
           ### VS Code 插件（独立安装包，无需克隆源码）
@@ -180,13 +177,14 @@ jobs:
           ### 校验和
           - 所有构建产物的 SHA-256 校验值见附件 `SHA256SUMS.txt`。
           EOF
-          sed -i 's/^          //' release-notes.md
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Phynoma $TAG" --notes-file release-notes.md
-            gh release upload "$TAG" release-assets/* --clobber
+          if gh release view "$TAG" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "${GITHUB_REPOSITORY}" --title "Phynoma $TAG" --notes-file release-notes.md
+            gh release upload "$TAG" -R "${GITHUB_REPOSITORY}" release-assets/* --clobber
           else
             gh release create "$TAG" release-assets/* \
+              -R "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
               --title "Phynoma $TAG" \
               --notes-file release-notes.md
           fi
