@@ -3,7 +3,7 @@ import type {
   GatewayBudget, GatewayGroup, GatewayImportPreview, GatewayImportSummary, GatewayProvider,
   GatewayState, GatewayWebSearch, LocalMagpieInfo,
   PluginAuthStartResult, PluginProviderInfo, PluginsState, PluginUsageResult,
-  HypothesisItem, HypothesisStatus, ImageAttachment, ModelInfo, Preset, Quota, RunConfig, RunEvent, RunRow,
+  HypothesisItem, HypothesisStatus, ImageAttachment, ModelInfo, ModeRecord, ModeSpec, Preset, Quota, RunConfig, RunEvent, RunRow,
   Workspace, WorktreeItem,
 } from "./types";
 import { getHost } from "./desktop";
@@ -99,6 +99,7 @@ export const api = {
   models: (refresh = false) => req<{ models: ModelInfo[] }>(`/api/models${refresh ? "?refresh=true" : ""}`),
   quotas: () => req<{ data: Quota[] }>("/api/quotas"),
   defaults: () => req<RunConfig>("/api/defaults"),
+  modes: () => req<{ modes: ModeSpec[] }>("/api/modes"),
 
   presets: () => req<{ presets: Preset[] }>("/api/presets"),
   savePreset: (name: string, config: RunConfig) =>
@@ -153,7 +154,7 @@ export const api = {
   approve: (
     rid: string,
     spec?: ExecutionSpec | null,
-    opts?: { experimentPlan?: ExperimentPlan | null; recordOnly?: boolean },
+    opts?: { experimentPlan?: ExperimentPlan | null; recordOnly?: boolean; artifact?: Record<string, unknown> | null; action?: string | null },
   ) =>
     req<{ ok: boolean }>(`/api/runs/${rid}/approve`, {
       method: "POST",
@@ -161,6 +162,8 @@ export const api = {
         spec: spec ?? null,
         experiment_plan: opts?.experimentPlan ?? null,
         record_only: !!opts?.recordOnly,
+        artifact: opts?.artifact ?? null,
+        action: opts?.action ?? null,
       },
     }),
   revise: (rid: string, comment: string) =>
@@ -244,6 +247,21 @@ export const api = {
   ) => req<{ hypothesis: HypothesisItem }>(`/api/hypotheses/${encodeURIComponent(hid)}`, { method: "PATCH", json: patch }),
   deleteHypothesis: (hid: string) =>
     req<{ ok: boolean }>(`/api/hypotheses/${encodeURIComponent(hid)}`, { method: "DELETE" }),
+  modeRecords: (namespace: string, opts: { workspace?: string | null; conversationId?: string | null; kind?: string; limit?: number }) => {
+    const params = new URLSearchParams({ namespace });
+    if (opts.workspace) params.set("workspace", opts.workspace);
+    if (opts.conversationId) params.set("conversation_id", opts.conversationId);
+    if (opts.kind) params.set("kind", opts.kind);
+    if (opts.limit) params.set("limit", String(opts.limit));
+    return req<{ records: ModeRecord[]; namespace: string; scope_key: string }>(`/api/mode-records?${params.toString()}`);
+  },
+  createModeRecord: (body: {
+    namespace: string; workspace?: string | null; conversation_id?: string | null;
+    run_id?: string | null; kind?: string; status?: string; title?: string; payload?: Record<string, unknown>;
+  }) => req<{ record: ModeRecord }>("/api/mode-records", { method: "POST", json: body }),
+  updateModeRecord: (id: string, patch: { kind?: string; status?: string; title?: string; payload?: Record<string, unknown> }) =>
+    req<{ record: ModeRecord }>(`/api/mode-records/${encodeURIComponent(id)}`, { method: "PATCH", json: patch }),
+  deleteModeRecord: (id: string) => req<{ ok: boolean }>(`/api/mode-records/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // ---------- 内置网关与 Magpie 导入 ----------
   gatewayState: () => req<GatewayState>("/api/gateway/state"),
@@ -390,7 +408,7 @@ export function previewUrl(wsId: string, path: string, version?: number | string
 
 export const EVENT_TYPES = [
   "step_start", "route_resolved", "token", "reasoning", "step_end", "verdict", "spec_ready", "experiment_plan",
-  "await_approval", "research_verdict", "hypothesis_saved",
+  "await_approval", "artifact_ready", "research_verdict", "hypothesis_saved", "mode_record_saved",
   "spec_approved", "tool_call", "tool_output", "approval_request", "approval_resolved", "file_changed",
   "question_request", "question_resolved", "steering", "compaction", "file_reverted",
   "verification", "error", "budget_exceeded", "done", "reverted",

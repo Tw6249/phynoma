@@ -1,7 +1,7 @@
 """强类型契约：角色之间只通过这些结构交接，不靠自然语言解析。"""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -69,7 +69,9 @@ class ResearchVerdict(BaseModel):
 
 # ---------- 运行配置 ----------
 
-Role = Literal["explorer", "planner", "critic", "converger", "executor", "verifier", "direct", "subagent"]
+KnownRole = Literal["explorer", "planner", "critic", "converger", "executor", "verifier", "direct", "subagent"]
+Role = str
+Permission = Literal["read_only", "workspace", "full"]
 
 
 class RoleConfig(BaseModel):
@@ -85,8 +87,17 @@ class Lineup(BaseModel):
     converger: RoleConfig | None = RoleConfig(model="group/critic", effort="low")  # None = 与 critic 相同
     executor: RoleConfig = RoleConfig(model="group/executor", effort="low", temperature=0.2)
     direct: RoleConfig | None = None      # None = 与 critic 相同
+    extra: dict[str, RoleConfig] = Field(default_factory=dict)  # 扩展模式自定义角色槽位
 
-    def for_role(self, role: Role) -> RoleConfig:
+    def for_role(
+        self,
+        role: Role,
+        *,
+        fallback: str | None = None,
+        default: RoleConfig | None = None,
+    ) -> RoleConfig:
+        if role in self.extra:
+            return self.extra[role]
         if role in ("converger", "verifier"):
             return self.converger or self.critic
         if role == "direct":
@@ -95,22 +106,30 @@ class Lineup(BaseModel):
             return self.direct or self.explorer
         if role == "subagent":
             return self.executor
-        return getattr(self, role)
+        val = getattr(self, role, None)
+        if isinstance(val, RoleConfig):
+            return val
+        if fallback and fallback != role:
+            return self.for_role(fallback, default=default)
+        if default is not None:
+            return default
+        return self.critic
 
 
 class RunConfig(BaseModel):
-    mode: Literal["research", "discuss", "collab", "direct", "plan"] = "collab"
-    lineup: Lineup = Lineup()
+    mode: str = "collab"
+    lineup: Lineup = Field(default_factory=Lineup)
     max_rounds: int = Field(default=2, ge=1, le=5)
     pass_score: int = Field(default=7, ge=1, le=10)
     require_approval: bool = False
     verify: bool = False
     tools: list[Literal["web_search", "workspace"]] = []   # "workspace" 已废弃：会话绑定工作区即提供文件工具
-    permission: Literal["read_only", "workspace", "full"] = "workspace"
+    permission: Permission = "workspace"
     engine: Literal["builtin", "codex"] = "builtin"        # 动手的角色（智能体 / 执行者）用谁：内置循环或 Codex CLI
     max_tool_rounds: int = Field(default=50, ge=1, le=200)
     budget_usd: float = Field(default=1.0, gt=0)
     history_turns: int = Field(default=3, ge=0, le=10)
+    mode_params: dict[str, Any] = Field(default_factory=dict)  # 各扩展模式专属参数
 
 
 def verdict_passed(v: Verdict, pass_score: int) -> bool:

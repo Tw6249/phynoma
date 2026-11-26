@@ -1,13 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, Bot, FileDiff, FlaskConical, FolderOpen, FolderSync, GitBranch, Globe, Monitor, Moon, MoreHorizontal, PanelLeft, PanelLeftOpen, PanelRight,
-  PanelRightClose, Pencil, Puzzle, Server, Settings2, SquarePen, SquareTerminal, Sun, Trash2, TriangleAlert, Users, Wallet, MessageSquareText,
+  ArrowDown, FileDiff, FlaskConical, FolderOpen, FolderSync, GitBranch, Globe, Monitor, Moon, MoreHorizontal, PanelLeft, PanelLeftOpen, PanelRight,
+  PanelRightClose, Pencil, Puzzle, Server, Settings2, SquarePen, SquareTerminal, Sun, Trash2, TriangleAlert, Wallet,
 } from "lucide-react";
 import { api } from "./lib/api";
 import { FALLBACK_CONFIG, loadConfig, normalizeConfig, saveConfig, storageGet, storageSet } from "./lib/config";
 import { getDesktop, getHost, getPlatform, isVscodeHost, MOD_KEY, modKbd, modKeys } from "./lib/desktop";
-import { applyTheme, getThemePref, type ThemePref } from "./lib/theme";
-import type { Conversation, ImageAttachment, RunConfig, RunEvent, RunRow, RunStatus, Workspace } from "./lib/types";
+import { applyTheme, getThemePref, isDark, onThemeChange, type ThemePref } from "./lib/theme";
+import type { Conversation, ImageAttachment, ModeSpec, RunConfig, RunEvent, RunRow, RunStatus, Workspace } from "./lib/types";
+import { modeIcon } from "./modes/iconMap";
+import { switchModePatch, useModes } from "./modes/useModes";
 import { useHealth, useModels, usePresets, useQuotas } from "./hooks/useMagpie";
 import { useStickToBottom } from "./hooks/useStickToBottom";
 import { Sidebar } from "./components/Sidebar";
@@ -56,10 +58,8 @@ export default function App() {
     setPresetName(preset);
     storageSet(PRESET_KEY, preset);
   }, []);
-
-  useEffect(() => {
-    document.documentElement.dataset.mode = config.mode;
-  }, [config.mode]);
+  const { modes, byId: modesById, pinnedIds, togglePin } = useModes();
+  const activeModeSpec = modesById.get(config.mode) ?? null;
 
   useEffect(() => {
     if (loadConfig()) return;
@@ -72,6 +72,20 @@ export default function App() {
     setTheme(t);
     applyTheme(t);
   }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.mode = config.mode;
+    const syncAccent = () => {
+      const accent = isDark()
+        ? (activeModeSpec?.accent_dark ?? activeModeSpec?.accent_light)
+        : (activeModeSpec?.accent_light ?? activeModeSpec?.accent_dark);
+      if (accent) root.style.setProperty("--mode-accent", accent);
+      else root.style.removeProperty("--mode-accent");
+    };
+    syncAccent();
+    return onThemeChange(syncAccent);
+  }, [config.mode, activeModeSpec, theme]);
 
   useEffect(() => {
     void getHost()?.setTheme(theme);
@@ -598,11 +612,12 @@ export default function App() {
   );
   const handleTransition = useCallback(
     (mode: RunConfig["mode"], seedText?: string) => {
-      setConfig({ ...config, mode }, null);
+      const target = modesById.get(mode);
+      setConfig(target ? { ...config, ...switchModePatch(config, target) } : { ...config, mode }, null);
       if (seedText) setSeed({ text: seedText, nonce: Date.now() });
       else setFocusNonce((n) => n + 1);
     },
-    [config, setConfig],
+    [config, modesById, setConfig],
   );
   const handleComposerConfig = useCallback((c: RunConfig, preset?: string | null) => setConfig(c, preset ?? null), [setConfig]);
   const handleStop = useCallback(() => { void stop(); }, [stop]);
@@ -849,7 +864,7 @@ export default function App() {
                   </div>
                 </div>
               ) : runs.length === 0 ? (
-                <Welcome workspace={currentWorkspace} mode={config.mode} picker={picker} onPick={(text) => setSeed({ text, nonce: Date.now() })} />
+                <Welcome workspace={currentWorkspace} mode={config.mode} modeSpec={activeModeSpec} picker={picker} onPick={(text) => setSeed({ text, nonce: Date.now() })} />
               ) : (
                 <div key={activeId ?? "runs"} className="space-y-12 animate-fadeIn">
                   {runs.map((r, i) => (
@@ -857,6 +872,7 @@ export default function App() {
                       key={r.id}
                       run={r}
                       initialEvents={eventsByRun[r.id]}
+                      modeSpec={modesById.get(r.config.mode) ?? null}
                       onStatus={onStatus}
                       onRewind={runningIds.length === 0 ? rewindToRun : undefined}
                       onFork={runningIds.length === 0 ? forkFromRun : undefined}
@@ -913,6 +929,9 @@ export default function App() {
               onBrowse={handleBrowse}
               onOpenSettings={openGateway}
               focusNonce={focusNonce}
+              modes={modes}
+              pinnedModeIds={pinnedIds}
+              onTogglePinMode={togglePin}
             />
           </div>
           </main>
@@ -943,6 +962,7 @@ export default function App() {
           worktree={currentWorkspace?.is_git ? () => void createWorktreeSession(currentWorkspace) : undefined}
           config={config}
           setConfig={setConfig}
+          modes={modes}
           sidebarOpen={sidebarOpen}
           toggleSidebar={toggleSidebar}
           changeTheme={changeTheme}
@@ -1103,6 +1123,7 @@ function PaletteHost(p: {
   worktree?: () => void;
   config: RunConfig;
   setConfig: (c: RunConfig) => void;
+  modes: ModeSpec[];
   sidebarOpen: boolean;
   toggleSidebar: (open: boolean) => void;
   changeTheme: (t: ThemePref) => void;
@@ -1119,11 +1140,14 @@ function PaletteHost(p: {
       { id: "settings-plugins", label: "设置：社区插件宿主（OAuth / CLI）", icon: Puzzle, run: () => p.openGateway("models:plugins") },
       { id: "settings-budget", label: "设置：周期预算与实时用量", icon: Wallet, run: () => p.openGateway("budget") },
       { id: "settings-backup", label: "设置：配置迁移与备份（Magpie）", icon: FolderSync, run: () => p.openGateway("general:backup") },
-      p.config.mode === "collab"
-        ? { id: "mode", label: "切换到智能体模式", icon: Bot, run: () => p.setConfig({ ...p.config, mode: "direct" }) }
-        : { id: "mode", label: "切换到协作模式", icon: Users, run: () => p.setConfig({ ...p.config, mode: "collab" }) },
-      { id: "mode-discuss", label: "切换到多轮讨论模式（不执行）", icon: MessageSquareText, run: () => p.setConfig({ ...p.config, mode: "discuss", max_rounds: Math.max(p.config.max_rounds, 3) }) },
-      { id: "mode-research", label: "切换到科研探索模式（假说 ⇄ 证伪 → 实证）", icon: FlaskConical, run: () => p.setConfig({ ...p.config, mode: "research", max_rounds: Math.max(p.config.max_rounds, 3), require_approval: true }) },
+      ...p.modes
+        .filter((m) => m.id !== p.config.mode)
+        .map((m) => ({
+          id: `mode-${m.id}`,
+          label: `切换到${m.name}模式`,
+          icon: modeIcon(m.icon),
+          run: () => p.setConfig({ ...p.config, ...switchModePatch(p.config, m) }),
+        })),
       { id: "hypotheses", label: "打开科研假设账本", icon: FlaskConical, run: () => wb.openHypotheses() },
       { id: "changes", label: "查看改动", icon: FileDiff, run: () => wb.openChanges() },
       { id: "terminal", label: "打开终端", icon: SquareTerminal, keys: modKeys("`"), run: () => wb.openTerminal() },

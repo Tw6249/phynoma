@@ -13,7 +13,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
@@ -241,6 +241,11 @@ async def defaults():
     return RunConfig().model_dump()
 
 
+@app.get("/api/modes")
+async def list_modes(request: Request):
+    return {"modes": [spec.model_dump() for spec in R(request).modes.list_specs()]}
+
+
 @app.get("/api/presets")
 async def presets(request: Request):
     return {"presets": S(request).list_presets()}
@@ -416,7 +421,10 @@ async def start_run(cid: str, body: StartRun, request: Request):
     images = [img for img in body.images[:6] if isinstance(img, dict) and (img.get("data_url") or img.get("url"))]
     if not store.runs_of(cid) and conv["title"] == "新会话":
         store.rename_conversation(cid, body.message.strip().splitlines()[0][:40])
-    run = R(request).start(cid, body.message, body.config, attachments, images=images)
+    try:
+        run = R(request).start(cid, body.message, body.config, attachments, images=images)
+    except KeyError as e:
+        raise HTTPException(400, str(e))
     return {"run_id": run["id"]}
 
 
@@ -458,6 +466,8 @@ class Approve(BaseModel):
     spec: ExecutionSpec | None = None
     experiment_plan: ExperimentPlan | None = None
     record_only: bool = False
+    artifact: dict[str, Any] | None = None
+    action: str | None = None
 
 
 @app.post("/api/runs/{rid}/approve")
@@ -468,6 +478,8 @@ async def approve(rid: str, body: Approve, request: Request):
             body.spec,
             experiment_plan=body.experiment_plan,
             record_only=body.record_only,
+            artifact=body.artifact,
+            action=body.action,
         )
     except KeyError:
         raise HTTPException(404, "运行不存在")
@@ -631,6 +643,74 @@ async def delete_hypothesis(hid: str, request: Request):
     if not store.get_hypothesis(hid):
         raise HTTPException(404, "假设记录不存在")
     store.delete_hypothesis(hid)
+    return {"ok": True}
+
+
+# ---------- 通用模式记录（供扩展模式读写持久化结构化状态） ----------
+
+@app.get("/api/mode-records")
+async def list_mode_records(
+    request: Request,
+    namespace: str,
+    workspace: str | None = None,
+    conversation_id: str | None = None,
+    kind: str | None = None,
+    limit: int = 50,
+):
+    scope = _hypothesis_scope(request, workspace, conversation_id)
+    items = S(request).list_mode_records(namespace, scope, kind=kind, limit=max(1, min(limit, 200)))
+    return {"records": items, "namespace": namespace, "scope_key": scope}
+
+
+class CreateModeRecordBody(BaseModel):
+    namespace: str = Field(min_length=1)
+    workspace: str | None = None
+    conversation_id: str | None = None
+    run_id: str | None = None
+    kind: str = "record"
+    status: str = ""
+    title: str = ""
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.post("/api/mode-records")
+async def create_mode_record(body: CreateModeRecordBody, request: Request):
+    scope = _hypothesis_scope(request, body.workspace, body.conversation_id)
+    rec = S(request).create_mode_record(
+        body.namespace.strip(),
+        scope,
+        conversation_id=body.conversation_id,
+        run_id=body.run_id,
+        kind=body.kind,
+        status=body.status,
+        title=body.title,
+        payload=body.payload,
+    )
+    return {"record": rec}
+
+
+class UpdateModeRecordBody(BaseModel):
+    kind: str | None = None
+    status: str | None = None
+    title: str | None = None
+    payload: dict[str, Any] | None = None
+
+
+@app.patch("/api/mode-records/{rec_id}")
+async def update_mode_record(rec_id: str, body: UpdateModeRecordBody, request: Request):
+    store = S(request)
+    if not store.get_mode_record(rec_id):
+        raise HTTPException(404, "模式记录不存在")
+    rec = store.update_mode_record(rec_id, **body.model_dump(exclude_none=True))
+    return {"record": rec}
+
+
+@app.delete("/api/mode-records/{rec_id}")
+async def delete_mode_record(rec_id: str, request: Request):
+    store = S(request)
+    if not store.get_mode_record(rec_id):
+        raise HTTPException(404, "模式记录不存在")
+    store.delete_mode_record(rec_id)
     return {"ok": True}
 
 

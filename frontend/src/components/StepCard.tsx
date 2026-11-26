@@ -2,7 +2,7 @@ import { useState } from "react";
 import { AlertTriangle, ChevronRight, CircleCheck } from "lucide-react";
 import type { Step, VerdictInfo, VerificationInfo } from "../lib/runReducer";
 import type { ExecutionSpec, ExperimentPlan } from "../lib/types";
-import { ROLE_META } from "../lib/roles";
+import { roleMeta } from "../lib/roles";
 import { fmtCost, fmtDuration, fmtTokens } from "../lib/format";
 import { Markdown } from "./Markdown";
 import { ExperimentPlanView, HYPOTHESIS_STATUS_META, ResearchVerdictCard } from "./ResearchCards";
@@ -259,7 +259,7 @@ export function StepRow({
   hasNextStep?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const meta = ROLE_META[step.role];
+  const meta = roleMeta(step.role);
   const running = step.status === "running";
   const picked = step.picked ?? step.actualModel ?? step.model;
   // 后端的 label 常带角色名（「发散提案」「收敛为规格书」），只保留额外信息（如「返工」）

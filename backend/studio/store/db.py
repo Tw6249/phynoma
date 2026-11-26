@@ -61,6 +61,20 @@ CREATE TABLE IF NOT EXISTS hypotheses (
   updated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS hypotheses_scope ON hypotheses(scope_key, updated_at DESC);
+CREATE TABLE IF NOT EXISTS mode_records (
+  id TEXT PRIMARY KEY,
+  namespace TEXT NOT NULL,
+  scope_key TEXT NOT NULL,
+  conversation_id TEXT,
+  run_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'record',
+  status TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL DEFAULT '{}',
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mode_records_ns_scope ON mode_records(namespace, scope_key, updated_at DESC);
 CREATE TABLE IF NOT EXISTS gateway_usage (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,
@@ -85,11 +99,12 @@ MIGRATIONS = [
     ("runs", "attachments", "TEXT"),
     ("runs", "summary", "TEXT"),          # 这次运行的操作记录（读/改了哪些文件、跑了哪些命令），给下一轮当上下文
     ("runs", "engine_state", "TEXT"),     # 执行引擎的状态，例如 Codex 会话 id
+    ("runs", "mode_state", "TEXT"),       # 模式暂停/续跑检查点状态（JSON）
 ]
 
 TERMINAL = ("completed", "failed", "cancelled")
 JSON_COLS = (
-    "config", "spec", "verdict", "attachments", "engine_state",
+    "config", "spec", "verdict", "attachments", "engine_state", "mode_state", "payload",
     "falsification_criteria", "evidence", "counterexamples", "confounds", "next_hypotheses",
 )
 
@@ -487,6 +502,73 @@ class Store:
 
     def delete_hypothesis(self, hid: str) -> None:
         self._exec("DELETE FROM hypotheses WHERE id=?", (hid,))
+
+    # ---------- 通用模式记录（mode_records，供扩展模式沉淀结构化状态） ----------
+
+    def list_mode_records(
+        self,
+        namespace: str,
+        scope_key: str,
+        *,
+        kind: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        if kind:
+            return self._all(
+                "SELECT * FROM mode_records WHERE namespace=? AND scope_key=? AND kind=? "
+                "ORDER BY updated_at DESC LIMIT ?",
+                (namespace, scope_key, kind, limit),
+            )
+        return self._all(
+            "SELECT * FROM mode_records WHERE namespace=? AND scope_key=? "
+            "ORDER BY updated_at DESC LIMIT ?",
+            (namespace, scope_key, limit),
+        )
+
+    def get_mode_record(self, rec_id: str) -> dict | None:
+        return self._one("SELECT * FROM mode_records WHERE id=?", (rec_id,))
+
+    def create_mode_record(
+        self,
+        namespace: str,
+        scope_key: str,
+        *,
+        conversation_id: str | None = None,
+        run_id: str | None = None,
+        kind: str = "record",
+        status: str = "",
+        title: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> dict:
+        rec_id = f"mr_{uuid.uuid4().hex[:10]}"
+        now = time.time()
+        self._exec(
+            """INSERT INTO mode_records
+               (id, namespace, scope_key, conversation_id, run_id, kind, status, title, payload, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                rec_id, namespace, scope_key, conversation_id, run_id,
+                kind, status, title, json.dumps(payload or {}, ensure_ascii=False), now, now,
+            ),
+        )
+        return self.get_mode_record(rec_id)  # type: ignore[return-value]
+
+    def update_mode_record(self, rec_id: str, **fields: Any) -> dict | None:
+        if not fields:
+            return self.get_mode_record(rec_id)
+        allowed = {"kind", "status", "title", "payload"}
+        clean = {k: v for k, v in fields.items() if k in allowed}
+        if not clean:
+            return self.get_mode_record(rec_id)
+        clean["updated_at"] = time.time()
+        cols = ", ".join(f"{k}=?" for k in clean)
+        vals = [json.dumps(v, ensure_ascii=False) if k == "payload" and v is not None else v
+                for k, v in clean.items()]
+        self._exec(f"UPDATE mode_records SET {cols} WHERE id=?", (*vals, rec_id))
+        return self.get_mode_record(rec_id)
+
+    def delete_mode_record(self, rec_id: str) -> None:
+        self._exec("DELETE FROM mode_records WHERE id=?", (rec_id,))
 
     # ---------- 内置网关用量与预算统计 ----------
 

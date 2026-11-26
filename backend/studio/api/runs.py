@@ -7,13 +7,14 @@ import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from ..core import pipeline, roles
-from ..core.contracts import ExecutionSpec, ExperimentPlan, ResearchVerdict, RunConfig, Verdict
+from ..core.contracts import ExecutionSpec, ExperimentPlan, RunConfig, Verdict
 from ..core.gateway import MagpieGateway
 from ..core.policy import CommandPolicy, DEFAULT_ALLOW_PREFIXES
 from ..core.tools import ToolBox
+from ..modes import ModeRegistry, ModeRequest, ModeRuntime, ResumeRequest, default_registry
 from ..store.db import TERMINAL, Store
 from ..workspace.changes import ChangeTracker
 from ..workspace.fs import PathError, Workspace
@@ -23,10 +24,18 @@ STREAM_END_TYPES = ("done", "await_approval")
 
 
 class RunManager:
-    def __init__(self, store: Store, gateway: MagpieGateway, snapshots_dir: Path):
+    def __init__(
+        self,
+        store: Store,
+        gateway: MagpieGateway,
+        snapshots_dir: Path,
+        *,
+        modes: ModeRegistry | None = None,
+    ):
         self.store = store
         self.gateway = gateway
         self.snapshots_dir = snapshots_dir
+        self.modes = modes or default_registry()
         self.tasks: dict[str, asyncio.Task] = {}
         self.cancels: dict[str, asyncio.Event] = {}
         self.signals: dict[str, asyncio.Event] = {}
@@ -311,6 +320,7 @@ class RunManager:
 
     def start(self, conversation_id: str, message: str, config: RunConfig,
               attachments: list[str] | None = None, images: list[dict] | None = None) -> dict:
+        self.modes.require(config.mode)
         run = self.store.create_run(conversation_id, message, config.model_dump(), attachments)
         if images:
             self.run_images[run["id"]] = images
@@ -318,17 +328,7 @@ class RunManager:
             ChangeTracker.gc(self.snapshots_dir, keep=50)
         except OSError:
             pass
-        if config.mode == "direct":
-            phase = "direct"
-        elif config.mode == "plan":
-            phase = "plan"
-        elif config.mode == "discuss":
-            phase = "discuss"
-        elif config.mode == "research":
-            phase = "research"
-        else:
-            phase = "deliberate"
-        self._spawn(run["id"], phase)
+        self._spawn(run["id"], "start")
         return run
 
     def approve(
@@ -338,63 +338,50 @@ class RunManager:
         *,
         experiment_plan: ExperimentPlan | None = None,
         record_only: bool = False,
+        artifact: dict[str, Any] | None = None,
+        action: str | None = None,
     ) -> None:
         run = self._require(rid, "awaiting_approval")
-        mode = (run.get("config") or {}).get("mode")
-        if mode == "research":
-            final_plan = experiment_plan.model_dump() if experiment_plan is not None else run["spec"]
-            plan = ExperimentPlan.model_validate(final_plan)
-            edited = experiment_plan is not None and final_plan != run["spec"]
-            if record_only:
-                conv = self.store.get_conversation(run["conversation_id"])
-                scope = self._scope_key(conv) or run["conversation_id"]
-                hyp = self.store.create_hypothesis(
-                    scope,
-                    run["conversation_id"],
-                    run_id=rid,
-                    title=plan.title,
-                    claim=plan.hypothesis,
-                    prediction=plan.prediction,
-                    baseline=plan.baseline,
-                    falsification_criteria=plan.falsification_criteria,
-                    status="proposed",
-                    lesson_learned="已登记假说与最小实验设计，等待实证检验。",
-                )
-                md = roles.experiment_plan_markdown(plan)
-                self.store.update_run(rid, spec=final_plan, status="completed", final_output=md)
-                self.store.touch_conversation(run["conversation_id"])
-                self._emit_sync(rid, "hypothesis_saved", {"hypothesis": hyp})
-                self._emit_sync(rid, "done", {
-                    "status": "completed",
-                    "final_output": md,
-                    "cost_usd": run["cost_usd"],
-                    "tokens": run["tokens"],
-                    "cost_unknown": bool(run["cost_unknown"]),
-                    "active_ms": run["active_ms"],
-                })
-                return
-            self.store.update_run(rid, spec=final_plan, status="running")
-            self._emit_sync(rid, "spec_approved", {"experiment_plan": final_plan, "edited": edited})
-            self._spawn(rid, "research_execute")
-            return
-        edited = spec is not None and spec.model_dump() != run["spec"]
-        final = spec.model_dump() if spec is not None else run["spec"]
-        self.store.update_run(rid, spec=final, status="running")
-        # 记录执行者实际拿到的规格书，历史回放时能看到人工修改
-        self._emit_sync(rid, "spec_approved", {"spec": final, "edited": edited})
-        self._spawn(rid, "execute")
+        cfg_mode = (run.get("config") or {}).get("mode", "collab")
+        mode = self.modes.require(cfg_mode)
+        mode_state = run.get("mode_state") or {}
+        artifact_kind = mode_state.get("artifact_kind") or (
+            mode.spec.artifact_kinds[0] if mode.spec.artifact_kinds else "execution_spec"
+        )
+        provided: dict[str, Any] | None = None
+        if artifact is not None:
+            provided = artifact
+        elif experiment_plan is not None:
+            provided = experiment_plan.model_dump()
+        elif spec is not None:
+            provided = spec.model_dump()
+        final_data = provided if provided is not None else run["spec"]
+        edited = provided is not None and final_data != run["spec"]
+        resolved_action = action or ("record_only" if record_only else "execute")
+        self.store.update_run(rid, spec=final_data, status="running")
+        if resolved_action != "record_only":
+            ev_payload: dict[str, Any] = {
+                "edited": edited,
+                "action": resolved_action,
+                "artifact": {"kind": artifact_kind, "data": final_data},
+            }
+            if artifact_kind == "experiment_plan":
+                ev_payload["experiment_plan"] = final_data
+            else:
+                ev_payload["spec"] = final_data
+            self._emit_sync(rid, "spec_approved", ev_payload)
+        self._spawn(
+            rid,
+            "resume",
+            resume_kind="approve",
+            action=resolved_action,
+            edited_artifact=final_data,
+        )
 
     def revise(self, rid: str, comment: str) -> None:
         run = self._require(rid, "awaiting_approval")
         self.store.update_run(rid, status="running")
-        mode = (run.get("config") or {}).get("mode")
-        if mode == "plan":
-            next_phase = "plan_revise"
-        elif mode == "research":
-            next_phase = "research_revise"
-        else:
-            next_phase = "revise"
-        self._spawn(rid, next_phase, comment=comment)
+        self._spawn(rid, "resume", resume_kind="revise", comment=comment)
 
     async def cancel(self, rid: str) -> None:
         run = self.store.get_run(rid)
@@ -436,10 +423,21 @@ class RunManager:
 
     # ---------- 驱动 ----------
 
-    async def _drive(self, rid: str, phase: str, comment: str | None = None) -> None:
+    async def _drive(
+        self,
+        rid: str,
+        phase: str,
+        *,
+        resume_kind: str | None = None,
+        action: str = "execute",
+        edited_artifact: dict[str, Any] | None = None,
+        comment: str | None = None,
+    ) -> None:
         run = self.store.get_run(rid)
         assert run
         cfg = RunConfig.model_validate(run["config"])
+        mode = self.modes.require(cfg.mode)
+        caps = mode.spec.capabilities
 
         async def emit(t: str, d: dict) -> None:
             await self.emit(rid, t, d)
@@ -454,15 +452,15 @@ class RunManager:
 
         steering_q = self.steerings.setdefault(rid, asyncio.Queue())
         steer_ev = self.steer_events.setdefault(rid, asyncio.Event())
-        is_discuss = phase == "discuss"
+        effective_perm = caps.forced_permission or cfg.permission
         toolbox = ToolBox(
             self.gateway, rid, web_search="web_search" in cfg.tools, workspace=ws,
-            permission="read_only" if is_discuss else cfg.permission,
-            tracker=None if is_discuss else (self.tracker(rid, ws) if ws else None),
+            permission=effective_perm,
+            tracker=(self.tracker(rid, ws) if ws else None) if caps.tracks_file_changes else None,
             emit=emit, approve=approve, cancel=self.cancels[rid],
             policy=self.command_policy(), on_allow_prefix=self.add_allow_prefix,
             spill_dir=self.snapshots_dir / rid / "outputs",
-            ask=None if is_discuss else ask,
+            ask=ask if caps.allow_ask_user else None,
         )
         ctx = pipeline.RunContext(run_id=rid, gateway=self.gateway, config=cfg, emit=emit,
                                   cancel=self.cancels[rid], toolbox=toolbox,
@@ -474,7 +472,7 @@ class RunManager:
         async def delegate(sub_task: str, read_only: bool, model: str | None, call_id: str) -> str:
             return await pipeline.run_subagent(ctx, sub_task, read_only=read_only, model=model, call_id=call_id)
 
-        if not is_discuss:
+        if caps.allow_delegate:
             toolbox.delegate_fn = delegate
         t0 = time.monotonic()
 
@@ -504,10 +502,9 @@ class RunManager:
                     files.append((rel, None))
             task += roles.attachments_block(files)
 
-        if ws:
-            if not is_discuss:
-                ctx.instructions = roles.load_instructions(ws.root)
-        if cfg.engine == "codex" and phase == "direct":
+        if ws and caps.load_instructions:
+            ctx.instructions = roles.load_instructions(ws.root)
+        if cfg.engine == "codex" and caps.resumes_codex_thread and phase == "start":
             ctx.codex_thread = self.store.last_codex_thread(rid)    # 续接同一会话里上一次的 Codex 会话
         elif run.get("engine_state"):
             ctx.codex_thread = (run["engine_state"] or {}).get("codex_thread")
@@ -532,120 +529,77 @@ class RunManager:
             plain_persist(**extra)
 
         try:
-            await pipeline.prime_route(ctx)
+            if not (phase == "resume" and resume_kind == "approve" and action == "record_only"):
+                await pipeline.prime_route(ctx)
             history = self.store.history_before(rid, cfg.history_turns)
-            if phase == "direct":
-                output = await pipeline.direct(ctx, task, history)
-            elif phase == "discuss":
-                async def save_discuss_draft(draft: str, verdict: Verdict | None) -> None:
-                    self.store.update_run(rid, draft=draft, verdict=verdict.model_dump() if verdict else None)
+            conv = self.store.get_conversation(run["conversation_id"])
+            scope_key = self._scope_key(conv) or run["conversation_id"]
 
-                disc = await pipeline.discuss(ctx, task, history, user_comment=comment, on_draft=save_discuss_draft)
-                output = disc.summary
-            elif phase in ("plan", "plan_revise"):
-                spec = await pipeline.plan_spec(ctx, task, history, user_comment=comment)
-                self.store.update_run(rid, spec=spec.model_dump())
-                await finish(status="awaiting_approval")
-                await self.emit(rid, "await_approval", {"spec": spec.model_dump(), "forced": False, **totals()})
-                return
-            elif phase in ("research", "research_revise", "research_execute"):
-                conv = self.store.get_conversation(run["conversation_id"])
-                scope_key = self._scope_key(conv) or run["conversation_id"]
-                if phase == "research_execute":
-                    plan = ExperimentPlan.model_validate(run["spec"])
-                else:
-                    ledger = self.store.list_hypotheses(scope_key, limit=15)
+            async def save_draft(draft: str, verdict: Verdict | None) -> None:
+                self.store.update_run(rid, draft=draft, verdict=verdict.model_dump() if verdict else None)
 
-                    async def save_research_draft(draft: str, verdict: Verdict | None) -> None:
-                        self.store.update_run(
-                            rid, draft=draft, verdict=verdict.model_dump() if verdict else None,
-                        )
+            async def save_spec(data: dict[str, Any]) -> None:
+                self.store.update_run(rid, spec=data)
 
-                    prior_verdict = (
-                        Verdict.model_validate(run["verdict"])
-                        if (phase == "research_revise" and run["verdict"])
-                        else None
-                    )
-                    prop = await pipeline.research_propose(
-                        ctx, task, history, ledger,
-                        prior_draft=run["draft"] if phase == "research_revise" else None,
-                        prior_verdict=prior_verdict,
-                        user_comment=comment,
-                        on_draft=save_research_draft,
-                    )
-                    plan = prop.plan
-                    self.store.update_run(rid, spec=plan.model_dump())
-                    if not ws:
-                        hyp = self.store.create_hypothesis(
-                            scope_key,
-                            run["conversation_id"],
-                            run_id=rid,
-                            title=plan.title,
-                            claim=plan.hypothesis,
-                            prediction=plan.prediction,
-                            baseline=plan.baseline,
-                            falsification_criteria=plan.falsification_criteria,
-                            status="proposed",
-                            lesson_learned="当前会话未绑定本地工作区，已登记假说与实验方案待实证检验。",
-                        )
-                        await self.emit(rid, "hypothesis_saved", {"hypothesis": hyp})
-                        output = (
-                            "> 当前会话未绑定本地工作区，该假说与最小实验蓝图已自动登记至「假设账本」（状态：待检验）。"
-                            "绑定项目文件夹后即可在科研探索模式下自动编写并运行对照实验。\n\n"
-                            + roles.experiment_plan_markdown(plan)
-                        )
-                        await finish(status="completed", final_output=output)
-                        self.store.touch_conversation(run["conversation_id"])
-                        await self.emit(rid, "done", {"status": "completed", "final_output": output, **totals()})
-                        return
-                    if cfg.require_approval:
-                        await finish(status="awaiting_approval")
-                        await self.emit(rid, "await_approval", {
-                            "experiment_plan": plan.model_dump(),
-                            "forced": not prop.passed,
-                            **totals(),
-                        })
-                        return
-                output, rv = await pipeline.research_execute_and_judge(ctx, plan)
-                hyp = self.store.create_hypothesis(
-                    scope_key,
-                    run["conversation_id"],
-                    run_id=rid,
-                    title=plan.title,
-                    claim=plan.hypothesis,
-                    prediction=plan.prediction,
-                    baseline=plan.baseline,
-                    falsification_criteria=plan.falsification_criteria,
-                    status=rv.outcome,
-                    confidence=rv.confidence,
-                    evidence=rv.evidence,
-                    counterexamples=rv.counterexamples,
-                    confounds=rv.confounds,
-                    lesson_learned=rv.lesson_learned,
-                    next_hypotheses=rv.next_hypotheses,
+            rt = ModeRuntime(
+                ctx=ctx,
+                scope_key=scope_key,
+                conversation_id=run["conversation_id"],
+                store=self.store,
+                on_save_draft=save_draft,
+                on_save_spec=save_spec,
+            )
+            if phase == "start":
+                outcome = await mode.start(
+                    rt,
+                    ModeRequest(
+                        task=task,
+                        history=history,
+                        scope_key=scope_key,
+                        conversation_id=run["conversation_id"],
+                        has_workspace=bool(ws),
+                    ),
                 )
-                await self.emit(rid, "hypothesis_saved", {"hypothesis": hyp})
             else:
-                if phase == "execute":
-                    spec = ExecutionSpec.model_validate(run["spec"])
-                else:
-                    async def save_draft(draft: str, verdict: Verdict | None) -> None:
-                        self.store.update_run(rid, draft=draft, verdict=verdict.model_dump() if verdict else None)
+                outcome = await mode.resume(
+                    rt,
+                    ResumeRequest(
+                        kind="revise" if resume_kind == "revise" else "approve",
+                        action=action,
+                        edited_artifact=edited_artifact,
+                        comment=comment,
+                        checkpoint=run.get("mode_state") or {},
+                        stored_spec=run.get("spec"),
+                        stored_draft=run.get("draft"),
+                        stored_verdict=run.get("verdict"),
+                        task=task,
+                        history=history,
+                        scope_key=scope_key,
+                        conversation_id=run["conversation_id"],
+                        has_workspace=bool(ws),
+                    ),
+                )
 
-                    prior_verdict = Verdict.model_validate(run["verdict"]) if (phase == "revise" and run["verdict"]) \
-                        else None
-                    d = await pipeline.deliberate(
-                        ctx, task, history,
-                        prior_draft=run["draft"] if phase == "revise" else None,
-                        prior_verdict=prior_verdict, user_comment=comment, on_draft=save_draft)
-                    spec = d.spec
-                    self.store.update_run(rid, spec=spec.model_dump())
-                    if cfg.require_approval:
-                        await finish(status="awaiting_approval")
-                        await self.emit(rid, "await_approval", {"spec": spec.model_dump(), "forced": not d.passed,
-                                                                **totals()})
-                        return
-                output = await pipeline.execute(ctx, spec)
+            if outcome.status == "awaiting_approval":
+                checkpoint = dict(outcome.checkpoint)
+                approval_payload: dict[str, Any] = {
+                    "forced": bool(outcome.artifact.forced) if outcome.artifact else False,
+                    **totals(),
+                }
+                if outcome.artifact is not None:
+                    checkpoint["artifact_kind"] = outcome.artifact.kind
+                    approval_payload["artifact"] = outcome.artifact.model_dump()
+                    if outcome.artifact.kind == "experiment_plan":
+                        approval_payload["experiment_plan"] = outcome.artifact.data
+                    else:
+                        approval_payload["spec"] = outcome.artifact.data
+                await finish(status="awaiting_approval", mode_state=checkpoint)
+                await self.emit(rid, "await_approval", approval_payload)
+                return
+
+            output = outcome.output
+            if outcome.checkpoint:
+                self.store.update_run(rid, mode_state=outcome.checkpoint)
             await finish(status="completed", final_output=output)
             self.store.touch_conversation(run["conversation_id"])
             await self.emit(rid, "done", {"status": "completed", "final_output": output, **totals()})

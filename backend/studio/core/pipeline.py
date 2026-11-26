@@ -79,12 +79,22 @@ class RunContext:
     moderator_notes: list[str] = field(default_factory=list)              # 本次运行累积的主导者插话纠偏
     converge_requested: bool = False                # 主导者是否要求提前收敛总结（/converge）
     images: list[dict] | None = None                # 用户附带的多模态图片
+    route_session: str | None = None                # 并行分支隔离路由会话键；None 时复用 run_id
+    parent: RunContext | None = None                # 并行分支指向父上下文，共享步骤编号与取消状态
+
+    @property
+    def session_key(self) -> str:
+        return self.route_session or self.run_id
 
     def next_step(self, role: str) -> str:
+        if self.parent is not None:
+            return self.parent.next_step(role)
         self.step_counter += 1
         return f"{self.step_counter:02d}-{role}"
 
     def check(self) -> None:
+        if self.parent is not None:
+            self.parent.check()
         if self.cancel.is_set():
             raise Cancelled()
         if self.spent_usd >= self.config.budget_usd:
@@ -120,7 +130,7 @@ class ResearchProposal:
 
 async def prime_route(ctx: RunContext) -> None:
     """续跑（审批后、补充意见重辩）时，把本会话已有的最新路由标记为旧路由。"""
-    r = await ctx.gateway.route(ctx.run_id)
+    r = await ctx.gateway.route(ctx.session_key)
     if r:
         ctx.route_seq = int(r.get("seq") or 0)
         if r.get("route"):
@@ -133,7 +143,7 @@ async def _watch_route(ctx: RunContext, step_id: str, role: str) -> None:
     """长轮询 /v1/magpie/route，在首个 token 之前报告路由组实际命中的模型（及容灾切换）。"""
     last = None
     while True:
-        r = await ctx.gateway.route(ctx.run_id, after=ctx.route_seq, wait=30)
+        r = await ctx.gateway.route(ctx.session_key, after=ctx.route_seq, wait=30)
         if r is None:
             await asyncio.sleep(1)
             continue
@@ -166,7 +176,7 @@ async def _begin(ctx: RunContext, role: Role, rnd: int | None, label: str,
 async def _end(ctx: RunContext, step_id: str, role: str, rc, usage: Usage, t0: float,
                watcher: asyncio.Task, content: str | None = None, extra: dict | None = None) -> None:
     watcher.cancel()
-    final = await ctx.gateway.route(ctx.run_id)
+    final = await ctx.gateway.route(ctx.session_key)
     actual = rc.model
     tries: list = []
     if final and final.get("route"):
@@ -175,14 +185,19 @@ async def _end(ctx: RunContext, step_id: str, role: str, rc, usage: Usage, t0: f
         actual = final["route"].get("model") or actual
         tries = final["route"].get("tries") or []
     cost = await ctx.gateway.cost(actual, usage)
+    target = ctx.parent or ctx
     if cost is None:
+        target.cost_unknown = True
         ctx.cost_unknown = True
-    ctx.spent_usd += cost or 0.0
-    ctx.tokens += usage.total
+    target.spent_usd += cost or 0.0
+    target.tokens += usage.total
+    if target is not ctx:
+        ctx.spent_usd += cost or 0.0
+        ctx.tokens += usage.total
     await ctx.emit("step_end", {
         "step_id": step_id, "role": role, "model": actual, "usage": usage.as_dict(),
         "cost_usd": cost, "ms": int((time.monotonic() - t0) * 1000), "fallbacks": max(len(tries) - 1, 0),
-        "content": content, "run_cost_usd": ctx.spent_usd, **(extra or {})})
+        "content": content, "run_cost_usd": target.spent_usd, **(extra or {})})
 
 
 def _estimate_tokens(messages: list[dict]) -> int:
@@ -432,7 +447,7 @@ async def _stream_step(ctx: RunContext, role: Role, messages: list[dict], rnd: i
                 await _auto_compact(ctx, step_id, rc, msgs, context_limit, force=False)
             result: CallResult | None = None
             stream = ctx.gateway.stream(
-                rc.model, msgs, session=ctx.run_id, effort=rc.effort, temperature=rc.temperature,
+                rc.model, msgs, session=ctx.session_key, effort=rc.effort, temperature=rc.temperature,
                 tools=tools or None, tool_choice="none" if (tools and last_round) else None)
             aiter = stream.__aiter__()
             interrupted_stream = False
@@ -689,7 +704,7 @@ async def _structured_step(ctx: RunContext, role: Role, messages: list[dict], sc
     try:
         obj, res = await _await_or_steer(
             ctx,
-            ctx.gateway.structured(rc.model, messages, schema, session=ctx.run_id, effort=rc.effort),
+            ctx.gateway.structured(rc.model, messages, schema, session=ctx.session_key, effort=rc.effort),
             watch_steer=interrupt_on_steer,
         )
     except SteerInterrupt:

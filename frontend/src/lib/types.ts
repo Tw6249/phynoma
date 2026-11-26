@@ -23,10 +23,11 @@ export interface Lineup {
   converger: RoleConfig | null; // null = 同评审
   executor: RoleConfig;
   direct: RoleConfig | null; // null = 同评审
+  extra?: Record<string, RoleConfig>;
 }
 
 export interface RunConfig {
-  mode: "research" | "discuss" | "collab" | "direct" | "plan";
+  mode: string;
   lineup: Lineup;
   max_rounds: number;
   pass_score: number;
@@ -38,6 +39,120 @@ export interface RunConfig {
   permission: Permission;
   max_tool_rounds: number;
   engine: "builtin" | "codex"; // 动手的角色用内置循环还是 Codex CLI
+  mode_params?: Record<string, unknown>;
+}
+
+// ---------- 可插拔模式协议（与 backend/studio/modes/spec.py 一致） ----------
+
+export interface RoleSlotSpec {
+  id: string;
+  label: string;
+  lineup_key: string;
+  fallback_key: string | null;
+  default: RoleConfig | null;
+  tool_access: "none" | "read_only" | "workspace" | "verify";
+  uses_engine: boolean;
+  optional?: boolean;
+  description: string;
+}
+
+export interface ModeOptionSpec {
+  key: string;
+  label: string;
+  kind: "bool" | "int" | "float" | "select" | "string";
+  default: unknown;
+  min: number | null;
+  max: number | null;
+  choices: { value: unknown; label: string }[];
+  help: string;
+}
+
+export interface ApprovalActionSpec {
+  id: string;
+  label: string;
+  primary: boolean;
+  requires_workspace: boolean;
+}
+
+export interface StageSpec {
+  role: string;
+  label: string;
+}
+
+export interface PanelSpec {
+  id: string;
+  label: string;
+  record_namespace: string | null;
+}
+
+export interface ModeExampleSpec {
+  title: string;
+  desc: string;
+  prompt: string;
+  icon: string;
+  requires_workspace: boolean | null;
+}
+
+export interface ModeCapabilities {
+  requires_workspace: "no" | "optional" | "required";
+  forced_permission: Permission | null;
+  tracks_file_changes: boolean;
+  supports_approval: boolean;
+  supports_steering: boolean;
+  supports_codex_engine: boolean;
+  resumes_codex_thread?: boolean;
+  supports_worktree_isolation: boolean;
+  allow_delegate: boolean;
+  allow_ask_user: boolean;
+  load_instructions: boolean;
+  long_running: boolean;
+}
+
+export interface ModeSpec {
+  id: string;
+  name: string;
+  short_name: string;
+  tagline: string;
+  category: "coding" | "deliberation" | "research" | "audit" | "custom";
+  tier: "primary" | "library";
+  order: number;
+  icon: string;
+  accent_light: string | null;
+  accent_dark: string | null;
+  lineup_summary: string;
+  roles: RoleSlotSpec[];
+  stages: StageSpec[];
+  options: ModeOptionSpec[];
+  capabilities: ModeCapabilities;
+  artifact_kinds: string[];
+  panels: PanelSpec[];
+  final_step_roles: string[];
+  default_overrides: Record<string, unknown>;
+  examples: ModeExampleSpec[];
+  source: "builtin" | "local_yaml" | "local_py";
+}
+
+export interface ArtifactEnvelope {
+  kind: string;
+  title: string;
+  data: Record<string, unknown>;
+  editable: boolean;
+  forced: boolean;
+  actions: ApprovalActionSpec[];
+}
+
+export interface ModeRecord {
+  id: string;
+  namespace: string;
+  scope_key: string;
+  conversation_id: string | null;
+  run_id: string | null;
+  kind: string;
+  status: string;
+  title: string;
+  payload: Record<string, unknown>;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface Issue {

@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { ArrowUpRight, Code2, FileSearch, FlaskConical, ListTodo, Sparkles } from "lucide-react";
-import { ROLE_META } from "../lib/roles";
-import type { RunConfig, Workspace } from "../lib/types";
+import { ROLE_META, roleMeta } from "../lib/roles";
+import type { ModeSpec, RunConfig, Workspace } from "../lib/types";
+import { modeIcon } from "../modes/iconMap";
 import { Logo } from "./Logo";
 import { cn } from "./ui";
 
@@ -93,13 +94,25 @@ const RESEARCH: ExampleItem[] = [
   },
 ];
 
-export function Welcome({ onPick, workspace, mode, picker }: {
+export function Welcome({ onPick, workspace, mode, modeSpec, picker }: {
   onPick: (text: string) => void;
   workspace: Workspace | null;
   mode: RunConfig["mode"];
+  modeSpec?: ModeSpec | null;
   picker: ReactNode;
 }) {
-  const examples = mode === "research" ? RESEARCH : workspace ? CODING : GENERAL;
+  const specExamples: ExampleItem[] = modeSpec && modeSpec.examples.length > 0
+    ? modeSpec.examples
+        .filter((ex) => ex.requires_workspace === null || (ex.requires_workspace ? !!workspace : !workspace))
+        .map((ex) => ({
+          icon: modeIcon(ex.icon),
+          title: ex.title,
+          subtitle: ex.desc,
+          prompt: ex.prompt,
+        }))
+    : [];
+  const examples = specExamples.length > 0 ? specExamples : mode === "research" ? RESEARCH : workspace ? CODING : GENERAL;
+  const isLegacyMode = mode === "research" || mode === "discuss" || mode === "collab" || mode === "plan" || mode === "direct";
   const flow = ["explorer", "critic", "converger", "executor"] as const;
   const discussFlow = ["explorer", "critic", "converger"] as const;
   const researchFlow = [
@@ -118,7 +131,13 @@ export function Welcome({ onPick, workspace, mode, picker }: {
         className="hero-title mt-5 font-display text-[28px] font-semibold tracking-[-0.025em] text-fg animate-staggerIn"
         style={{ animationDelay: "40ms" }}
       >
-        {mode === "research" ? "今天要证伪哪个假说？" : workspace ? "接下来构建什么？" : "今天想做点什么？"}
+        {mode === "research"
+          ? "今天要证伪哪个假说？"
+          : !isLegacyMode && modeSpec
+            ? modeSpec.name
+            : workspace
+              ? "接下来构建什么？"
+              : "今天想做点什么？"}
       </h1>
       <div
         className="mt-2.5 inline-flex items-center gap-1 rounded-full border border-hairline-strong bg-panel/85 px-2.5 py-0.5 text-[13px] text-muted shadow-pill backdrop-blur-sm animate-staggerIn"
@@ -165,6 +184,23 @@ export function Welcome({ onPick, workspace, mode, picker }: {
           </div>
         ) : mode === "plan" ? (
           <span>规划执行：先只读调研并给出可执行计划，等你批准后再动手修改代码。</span>
+        ) : !isLegacyMode && modeSpec ? (
+          modeSpec.stages.length > 1 ? (
+            <div className="flex flex-col items-center gap-1.5">
+              <div className="inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-mode/20 bg-mode/[0.06] px-3 py-1">
+                {modeSpec.stages.map((stage, i) => (
+                  <span key={`${stage.role}-${i}`} className="inline-flex items-center gap-1 text-fg/80">
+                    <span className={cn("h-1.5 w-1.5 rounded-full", roleMeta(stage.role).dot)} />
+                    <span>{stage.label}</span>
+                    {i < modeSpec.stages.length - 1 && <span className="ml-0.5 text-subtle/60">→</span>}
+                  </span>
+                ))}
+              </div>
+              {modeSpec.tagline && <span className="max-w-[560px] text-[12px] text-subtle">{modeSpec.tagline}</span>}
+            </div>
+          ) : (
+            <span>{modeSpec.tagline || modeSpec.name}</span>
+          )
         ) : workspace ? (
           <span>智能体会读代码、改文件、跑命令；所有改动都有快照，可以一键撤销。</span>
         ) : (

@@ -1,14 +1,16 @@
 import { memo, useEffect, useRef, useState, type ClipboardEvent } from "react";
 import {
-  ArrowUp, AtSign, Bookmark, Bot, ChevronDown, Compass, FlaskConical, FolderOpen, ImagePlus, Plus, Send, Shield,
-  ShieldAlert, ShieldCheck, SlidersHorizontal, Square, Trash2, Users, X, MessageSquareText,
+  ArrowUp, AtSign, Bookmark, ChevronDown, Compass, FolderOpen, ImagePlus, Pin, Plus, Send, Shield,
+  ShieldAlert, ShieldCheck, SlidersHorizontal, Square, Trash2, X,
 } from "lucide-react";
 import { api } from "../lib/api";
-import type { ImageAttachment, Lineup, ModelInfo, Permission, Preset, RoleConfig, RunConfig, Workspace } from "../lib/types";
-import { ROLE_META } from "../lib/roles";
+import type { ImageAttachment, Lineup, ModeOptionSpec, ModeSpec, ModelInfo, Permission, Preset, RoleConfig, RunConfig, Workspace } from "../lib/types";
+import { roleMeta } from "../lib/roles";
+import { modeIcon } from "../modes/iconMap";
+import { FALLBACK_MODES, getOptionValue, optionPatch, switchModePatch } from "../modes/useModes";
 import { fileIcon } from "../workbench/FileTree";
 import type { GatewayTab } from "./GatewayModal";
-import { EFFORT_CN, ModelPicker, RoleBar } from "./RoleBar";
+import { EFFORT_CN, ModelPicker, readLineupRole, RoleBar, writeLineupRole } from "./RoleBar";
 import { Button, cn, MenuItem, MenuLabel, MenuSeparator, Popover, Segmented, Switch } from "./ui";
 
 export const PERMISSIONS: Record<Permission, { label: string; desc: string; icon: typeof Shield; cls: string }> = {
@@ -54,6 +56,9 @@ interface Props {
   onBrowse: () => void;
   onOpenSettings?: (tab?: GatewayTab) => void;
   focusNonce?: number;
+  modes?: ModeSpec[];
+  pinnedModeIds?: string[];
+  onTogglePinMode?: (id: string) => void;
 }
 
 interface Mention {
@@ -73,6 +78,9 @@ const BAR_BTN = "composer-bar-btn inline-flex h-8 shrink-0 items-center gap-1.5 
 
 function ComposerImpl(p: Props) {
   const { config, onConfig, onSend, onSteer, running, stopping, onStop, disabled, disabledReason, workspace, seed, codexAvailable } = p;
+  const modeList = p.modes && p.modes.length > 0 ? p.modes : FALLBACK_MODES;
+  const activeMode = modeList.find((m) => m.id === config.mode) ?? modeList.find((m) => m.id === "collab") ?? modeList[0];
+  const pinnedModeIds = p.pinnedModeIds ?? [];
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
@@ -212,17 +220,11 @@ function ComposerImpl(p: Props) {
     }
     if (!canSend) return;
     // 支持常用斜杠命令快速切模式
-    const slash = /^\/(research|discuss|plan|collab|direct)(?:\s+([\s\S]*))?$/i.exec(trimmed);
-    if (slash) {
-      const nextMode = slash[1].toLowerCase() as RunConfig["mode"];
+    const slash = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
+    const slashTarget = slash ? modeList.find((m) => m.id.toLowerCase() === slash[1].toLowerCase()) : undefined;
+    if (slash && slashTarget) {
       const rest = (slash[2] ?? "").trim();
-      if (nextMode === "research") {
-        set({ mode: "research", max_rounds: Math.max(config.max_rounds, 3), require_approval: true });
-      } else if (nextMode === "discuss") {
-        set({ mode: "discuss", max_rounds: Math.max(config.max_rounds, 3) });
-      } else {
-        set({ mode: nextMode });
-      }
+      set(switchModePatch(config, slashTarget));
       if (!rest) {
         setText("");
         return;
@@ -255,6 +257,9 @@ function ComposerImpl(p: Props) {
   const collab = config.mode === "collab";
   const planMode = config.mode === "plan";
   const research = config.mode === "research";
+  const direct = config.mode === "direct";
+  const isMultiStage = activeMode.stages.length > 1;
+  const showSteerBanner = running && activeMode.capabilities.supports_steering && isMultiStage && !!onSteer;
   const popupOpen = mention != null;
 
   return (
@@ -312,7 +317,7 @@ function ComposerImpl(p: Props) {
             <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-transparent via-mode to-transparent animate-beamSlide" />
           </div>
         )}
-        {running && (discuss || collab || research) && onSteer && (
+        {showSteerBanner && onSteer && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[20px] border-b border-hairline bg-sky-500/[0.06] px-3.5 py-1.5 text-[12px] text-sky-800 dark:text-sky-200">
             <span className="flex items-center gap-1.5">
               <Compass size={13} className="shrink-0 text-sky-600 dark:text-sky-400" />
@@ -442,14 +447,16 @@ function ComposerImpl(p: Props) {
                     ? "提出你想验证的科学问题或机制假说：假说 ⇄ 红队证伪 → 最小对照实验 → 实证裁决并写入假设账本"
                     : "提出科学假说：探索者 ⇄ 红队证伪 → 输出最小实验蓝图并存入假设账本（绑定工作区后可自动跑实验）"
                   : discuss
-                  ? `提出议题，发散与评议角色会先多轮充分讨论并汇总共识，不贸然执行${workspace ? "（仅只读参考代码）" : ""}`
-                  : planMode
-                    ? "规划执行：智能体先只读调研并给出可执行计划，等你批准后再动手"
-                    : collab
-                      ? `描述任务，发散、评审、收敛、执行四个角色会协作完成${workspace ? "，@ 引用文件，可粘贴截图" : ""}`
-                      : workspace
-                        ? "让智能体读代码、改文件、跑命令，@ 引用文件，支持粘贴截图或 /discuss /plan"
-                        : "有什么可以帮你？支持粘贴截图或输入 /research /discuss 开启科研探索与多轮讨论"
+                      ? `提出议题，发散与评议角色会先多轮充分讨论并汇总共识，不贸然执行${workspace ? "（仅只读参考代码）" : ""}`
+                      : planMode
+                        ? "规划执行：智能体先只读调研并给出可执行计划，等你批准后再动手"
+                        : collab
+                          ? `描述任务，发散、评审、收敛、执行四个角色会协作完成${workspace ? "，@ 引用文件，可粘贴截图" : ""}`
+                          : direct
+                            ? workspace
+                              ? "让智能体读代码、改文件、跑命令，@ 引用文件，支持粘贴截图或 /discuss /plan /council"
+                              : "有什么可以帮你？支持粘贴截图或输入 /research /discuss /council 切换模式"
+                            : `${activeMode.name}：${activeMode.tagline || "输入你的问题或任务"}${workspace && activeMode.capabilities.forced_permission === "read_only" ? "（仅只读参考代码）" : ""}`
           }
           className="composer-autosize block max-h-[260px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[14.5px] leading-6 outline-none placeholder:text-subtle disabled:opacity-60"
         />
@@ -458,13 +465,20 @@ function ComposerImpl(p: Props) {
           <div className="flex min-w-0 flex-wrap items-center gap-0.5">
             <PlusMenu workspace={workspace} onAt={insertAt} onBrowse={p.onBrowse}
               onPickImages={() => imgInputRef.current?.click()} />
-            <ModeMenu config={config} set={set} />
-            {workspace && !discuss && <PermissionMenu config={config} set={set} />}
-            <OptionsMenu {...p} set={set} codex={!!(workspace && codexAvailable)} />
+            <ModeMenu
+              config={config}
+              set={set}
+              modes={modeList}
+              activeMode={activeMode}
+              pinnedModeIds={pinnedModeIds}
+              onTogglePinMode={p.onTogglePinMode}
+            />
+            {workspace && activeMode.capabilities.forced_permission !== "read_only" && <PermissionMenu config={config} set={set} />}
+            <OptionsMenu {...p} set={set} codex={!!(workspace && codexAvailable)} activeMode={activeMode} modes={modeList} />
           </div>
 
           <div className="ml-auto flex min-w-0 max-w-full items-center gap-1">
-            <ModelMenu config={config} models={p.models} modelsError={p.modelsError} onReloadModels={p.onReloadModels}
+            <ModelMenu config={config} activeMode={activeMode} models={p.models} modelsError={p.modelsError} onReloadModels={p.onReloadModels}
               onChange={(lineup) => set({ lineup })} />
             {running ? (
               <div className="flex items-center gap-1">
@@ -552,28 +566,68 @@ function PlusMenu({ workspace, onAt, onBrowse, onPickImages }: {
   );
 }
 
-function ModeMenu({ config, set }: { config: RunConfig; set: (p: Partial<RunConfig>) => void }) {
+function modeIconColor(spec: ModeSpec): string | undefined {
+  if (spec.id === "research") return "text-teal-600 dark:text-teal-400";
+  if (spec.id === "council") return "text-amber-600 dark:text-amber-400";
+  return undefined;
+}
+
+function ModeMenu({
+  config, set, modes, activeMode, pinnedModeIds, onTogglePinMode,
+}: {
+  config: RunConfig;
+  set: (p: Partial<RunConfig>) => void;
+  modes: ModeSpec[];
+  activeMode: ModeSpec;
+  pinnedModeIds: string[];
+  onTogglePinMode?: (id: string) => void;
+}) {
   const mode = config.mode;
-  const Icon =
-    mode === "research"
-      ? FlaskConical
-      : mode === "discuss"
-        ? MessageSquareText
-        : mode === "collab"
-          ? Users
-          : mode === "plan"
-            ? Compass
-            : Bot;
-  const label =
-    mode === "research"
-      ? "科研探索"
-      : mode === "discuss"
-        ? "多轮讨论"
-        : mode === "collab"
-          ? "协作执行"
-          : mode === "plan"
-            ? "规划执行"
-            : "智能体";
+  const Icon = modeIcon(activeMode.icon);
+  const label = activeMode.short_name || activeMode.name;
+  const pinnedSet = new Set(pinnedModeIds);
+  const primaryModes = modes.filter((m) => m.tier === "primary" || pinnedSet.has(m.id));
+  const libraryModes = modes.filter((m) => m.tier === "library" && !pinnedSet.has(m.id));
+
+  const renderModeRow = (m: ModeSpec, close: () => void, pinnable: boolean) => {
+    const MIcon = modeIcon(m.icon);
+    const isPinned = pinnedSet.has(m.id);
+    const item = (
+      <MenuItem
+        key={m.id}
+        icon={MIcon}
+        iconClass={modeIconColor(m)}
+        label={m.name}
+        desc={m.tagline}
+        checked={mode === m.id}
+        onClick={() => {
+          set(switchModePatch(config, m));
+          close();
+        }}
+      />
+    );
+    if (!pinnable || !onTogglePinMode) return item;
+    return (
+      <div key={m.id} className="group flex items-center gap-0.5">
+        <div className="min-w-0 flex-1">{item}</div>
+        <button
+          type="button"
+          title={isPinned ? "从常用模式取消置顶" : "置顶到常用工作方式"}
+          aria-label={isPinned ? "取消置顶" : "置顶模式"}
+          onClick={() => onTogglePinMode(m.id)}
+          className={cn(
+            "mr-1 shrink-0 rounded-md p-1.5 transition-colors",
+            isPinned
+              ? "text-mode hover:bg-hover"
+              : "text-subtle opacity-60 hover:bg-hover hover:text-fg hover:opacity-100 group-hover:opacity-100",
+          )}
+        >
+          <Pin size={13} className={cn(isPinned && "fill-current")} />
+        </button>
+      </div>
+    );
+  };
+
   return (
     <Popover
       side="top"
@@ -598,32 +652,17 @@ function ModeMenu({ config, set }: { config: RunConfig; set: (p: Partial<RunConf
       )}
     >
       {(close) => (
-        <>
+        <div className="max-h-[min(70vh,520px)] overflow-y-auto">
           <MenuLabel>工作方式</MenuLabel>
-          <MenuItem
-            icon={FlaskConical}
-            iconClass="text-teal-600 dark:text-teal-400"
-            label="科研探索"
-            desc="假说 ⇄ 红队证伪 → 最小对照实验 → 代码审计实证裁决，沉淀跨轮次假设账本"
-            checked={mode === "research"}
-            onClick={() => {
-              set({ mode: "research", max_rounds: Math.max(config.max_rounds, 3), require_approval: true });
-              close();
-            }}
-          />
-          <MenuItem icon={MessageSquareText} label="多轮讨论" desc="发散 ⇄ 评议多轮充分探讨 → 汇总共识，不执行写操作且精简执行提示词"
-            checked={mode === "discuss"}
-            onClick={() => {
-              set({ mode: "discuss", max_rounds: Math.max(config.max_rounds, 3) });
-              close();
-            }} />
-          <MenuItem icon={Users} label="协作执行" desc="发散 → 评审 → 收敛 → 执行，适合需要直接产出交付物或落地的任务"
-            checked={mode === "collab"} onClick={() => { set({ mode: "collab" }); close(); }} />
-          <MenuItem icon={Compass} label="规划执行" desc="单智能体只读调研产出计划，等你批准后再动手修改代码"
-            checked={mode === "plan"} onClick={() => { set({ mode: "plan" }); close(); }} />
-          <MenuItem icon={Bot} label="智能体" desc="单个模型直接动手：读代码、改文件、跑命令，适合明确的编码任务"
-            checked={mode === "direct"} onClick={() => { set({ mode: "direct" }); close(); }} />
-        </>
+          {primaryModes.map((m) => renderModeRow(m, close, m.tier === "library"))}
+          {libraryModes.length > 0 && (
+            <>
+              <MenuSeparator />
+              <MenuLabel>扩展模式</MenuLabel>
+              {libraryModes.map((m) => renderModeRow(m, close, true))}
+            </>
+          )}
+        </div>
       )}
     </Popover>
   );
@@ -660,21 +699,107 @@ function PermissionMenu({ config, set }: { config: RunConfig; set: (p: Partial<R
   );
 }
 
-function OptionsMenu(p: Props & { set: (patch: Partial<RunConfig>) => void; codex: boolean }) {
-  const { config, set } = p;
-  const discuss = config.mode === "discuss";
-  const collab = config.mode === "collab";
-  const research = config.mode === "research";
+function summarizeOption(config: RunConfig, opt: ModeOptionSpec, modeId: string): string | null {
+  const val = getOptionValue(config, opt);
+  if (opt.key === "max_rounds" && typeof val === "number") return `${val} 轮`;
+  if (opt.kind === "bool") {
+    if (!val) return null;
+    if (opt.key === "require_approval" && modeId === "collab") return "审批";
+    if (opt.key === "verify" && modeId === "collab") return "验收";
+    return opt.label;
+  }
+  if (opt.kind === "select") {
+    const found = opt.choices.find((c) => c.value === val || String(c.value) === String(val));
+    return found ? found.label : val != null ? String(val) : null;
+  }
+  if ((opt.kind === "int" || opt.kind === "float") && val != null) {
+    return `${opt.label} ${val}`;
+  }
+  return null;
+}
+
+function ModeOptionRow({ opt, config, set }: {
+  opt: ModeOptionSpec;
+  config: RunConfig;
+  set: (patch: Partial<RunConfig>) => void;
+}) {
+  const val = getOptionValue(config, opt);
+  if (opt.kind === "bool") {
+    return (
+      <OptionRow label={opt.label} desc={opt.help || undefined}>
+        <Switch checked={Boolean(val)} onChange={(v) => set(optionPatch(config, opt, v))} />
+      </OptionRow>
+    );
+  }
+  if (opt.kind === "int" && opt.min !== null && opt.max !== null && opt.max - opt.min <= 6) {
+    const nums: number[] = [];
+    for (let n = opt.min; n <= opt.max; n += 1) nums.push(n);
+    return (
+      <OptionRow label={opt.label} desc={opt.help || undefined}>
+        <Segmented
+          size="sm"
+          value={Number(val ?? opt.default ?? opt.min)}
+          onChange={(v) => set(optionPatch(config, opt, v))}
+          options={nums.map((n) => ({ value: n, label: n }))}
+        />
+      </OptionRow>
+    );
+  }
+  if (opt.kind === "select" && opt.choices.length > 0) {
+    return (
+      <OptionRow label={opt.label} desc={opt.help || undefined}>
+        <Segmented
+          size="sm"
+          value={String(val ?? opt.default ?? opt.choices[0].value)}
+          onChange={(v) => {
+            const matched = opt.choices.find((c) => String(c.value) === v);
+            set(optionPatch(config, opt, matched ? matched.value : v));
+          }}
+          options={opt.choices.map((c) => ({ value: String(c.value), label: c.label }))}
+        />
+      </OptionRow>
+    );
+  }
+  if (opt.kind === "int" || opt.kind === "float") {
+    return (
+      <OptionRow label={opt.label} desc={opt.help || undefined}>
+        <input
+          type="number"
+          min={opt.min ?? undefined}
+          max={opt.max ?? undefined}
+          step={opt.kind === "float" ? 0.1 : 1}
+          value={Number(val ?? opt.default ?? 0)}
+          onChange={(e) => {
+            const parsed = opt.kind === "float" ? parseFloat(e.target.value) : parseInt(e.target.value, 10);
+            if (Number.isFinite(parsed)) set(optionPatch(config, opt, parsed));
+          }}
+          className="h-7 w-16 rounded-md border border-line bg-transparent px-2 text-[12.5px] text-fg outline-none focus:border-fg/30"
+        />
+      </OptionRow>
+    );
+  }
+  return (
+    <OptionRow label={opt.label} desc={opt.help || undefined}>
+      <input
+        type="text"
+        value={String(val ?? opt.default ?? "")}
+        onChange={(e) => set(optionPatch(config, opt, e.target.value))}
+        className="h-7 w-28 rounded-md border border-line bg-transparent px-2 text-[12.5px] text-fg outline-none focus:border-fg/30"
+      />
+    </OptionRow>
+  );
+}
+
+function OptionsMenu(p: Props & { set: (patch: Partial<RunConfig>) => void; codex: boolean; activeMode: ModeSpec; modes: ModeSpec[] }) {
+  const { config, set, activeMode, modes } = p;
+  const canCodex = p.codex && activeMode.capabilities.supports_codex_engine;
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const summary = [
-    (collab || discuss || research) && `${config.max_rounds} 轮`,
-    research && config.require_approval && "实验前确认",
-    collab && config.require_approval && "审批",
-    collab && config.verify && "验收",
+    ...activeMode.options.map((opt) => summarizeOption(config, opt, activeMode.id)),
     config.tools.includes("web_search") && "联网",
-    !discuss && p.codex && config.engine === "codex" && "Codex",
+    canCodex && config.engine === "codex" && "Codex",
   ].filter(Boolean) as string[];
 
   return (
@@ -697,7 +822,7 @@ function OptionsMenu(p: Props & { set: (patch: Partial<RunConfig>) => void; code
                 icon={Bookmark}
                 label={pr.name}
                 checked={p.presetName === pr.name}
-                right={<span className="mt-[2px] shrink-0 text-[11.5px] text-subtle">{describe(pr.config)}</span>}
+                right={<span className="mt-[2px] shrink-0 text-[11.5px] text-subtle">{describe(pr.config, modes)}</span>}
                 onClick={() => { p.onConfig(pr.config, pr.name); close(); }}
               />
               {!pr.builtin && (
@@ -732,32 +857,13 @@ function OptionsMenu(p: Props & { set: (patch: Partial<RunConfig>) => void; code
           </form>
           {err && <div className="px-2.5 text-[12px] text-red-500">{err}</div>}
 
-          {(collab || discuss || research) && (
+          {activeMode.options.length > 0 && (
             <>
               <MenuSeparator />
-              <MenuLabel>{research ? "科研探索" : discuss ? "多轮讨论" : "协作"}</MenuLabel>
-              <OptionRow
-                label={research ? "最多证伪轮次" : discuss ? "最多讨论轮次" : "最多辩论轮次"}
-                desc={research ? "假说探索 ⇄ 红队证伪的轮次上限" : "发散 ⇄ 评议的轮次上限"}
-              >
-                <Segmented size="sm" value={config.max_rounds} onChange={(v) => set({ max_rounds: v })}
-                  options={[1, 2, 3, 4, 5].map((n) => ({ value: n, label: n }))} />
-              </OptionRow>
-              {research && (
-                <OptionRow label="实验前确认" desc="实验方案收敛后先停下，支持修改、质疑或仅存入账本">
-                  <Switch checked={config.require_approval} onChange={(v) => set({ require_approval: v })} />
-                </OptionRow>
-              )}
-              {collab && (
-                <>
-                  <OptionRow label="执行前审批" desc="规格书收敛后先停下，等你确认或修改">
-                    <Switch checked={config.require_approval} onChange={(v) => set({ require_approval: v })} />
-                  </OptionRow>
-                  <OptionRow label="执行后验收" desc="逐条核对验收标准，不过关返工一次">
-                    <Switch checked={config.verify} onChange={(v) => set({ verify: v })} />
-                  </OptionRow>
-                </>
-              )}
+              <MenuLabel>{activeMode.name}</MenuLabel>
+              {activeMode.options.map((opt) => (
+                <ModeOptionRow key={opt.key} opt={opt} config={config} set={set} />
+              ))}
             </>
           )}
 
@@ -767,7 +873,7 @@ function OptionsMenu(p: Props & { set: (patch: Partial<RunConfig>) => void; code
             <Switch checked={config.tools.includes("web_search")}
               onChange={(v) => set({ tools: v ? [...config.tools.filter((t) => t !== "web_search"), "web_search"] : config.tools.filter((t) => t !== "web_search") })} />
           </OptionRow>
-          {!discuss && p.codex && (
+          {canCodex && (
             <OptionRow label="执行引擎" desc={config.engine === "codex" ? "交给本机 Codex CLI，命令在它的沙箱里运行" : "本应用的工具循环，命令逐条经你批准"}>
               <Segmented size="sm" value={config.engine ?? "builtin"} onChange={(v) => set({ engine: v })}
                 options={[{ value: "builtin", label: "内置" }, { value: "codex", label: "Codex" }]} />
@@ -821,26 +927,33 @@ function OptionRow({ label, desc, children }: { label: string; desc?: React.Reac
   );
 }
 
-function describe(c: RunConfig): string {
+function describe(c: RunConfig, modes?: ModeSpec[]): string {
   if (c.mode === "direct") return "智能体";
   if (c.mode === "research") return `科研 · ${c.max_rounds} 轮${c.require_approval ? " · 确认" : ""}`;
   if (c.mode === "discuss") return `纯讨论 · ${c.max_rounds} 轮`;
   if (c.mode === "plan") return "规划执行";
-  const parts = [`${c.max_rounds} 轮`];
-  if (c.require_approval) parts.push("审批");
-  if (c.verify) parts.push("验收");
-  return parts.join(" · ");
+  if (c.mode === "collab") {
+    const parts = [`${c.max_rounds} 轮`];
+    if (c.require_approval) parts.push("审批");
+    if (c.verify) parts.push("验收");
+    return parts.join(" · ");
+  }
+  const spec = modes?.find((m) => m.id === c.mode);
+  if (!spec) return c.mode;
+  const optParts = spec.options.map((opt) => summarizeOption(c, opt, spec.id)).filter(Boolean) as string[];
+  return optParts.length > 0 ? `${spec.short_name || spec.name} · ${optParts.slice(0, 2).join(" · ")}` : spec.name;
 }
 
-function ModelMenu({ config, models, modelsError, onReloadModels, onChange }: {
-  config: RunConfig; models: ModelInfo[]; modelsError: string | null; onReloadModels: () => void; onChange: (l: Lineup) => void;
+function ModelMenu({ config, activeMode, models, modelsError, onReloadModels, onChange }: {
+  config: RunConfig; activeMode: ModeSpec; models: ModelInfo[]; modelsError: string | null; onReloadModels: () => void; onChange: (l: Lineup) => void;
 }) {
-  const multi = config.mode === "collab" || config.mode === "discuss" || config.mode === "research";
-  const discuss = config.mode === "discuss";
-  const research = config.mode === "research";
-  if (!multi) {
-    const value = config.lineup.direct;
-    const effective = value ?? config.lineup.critic;
+  const roles = activeMode.roles;
+  if (roles.length === 1) {
+    const slot = roles[0];
+    const value = readLineupRole(config.lineup, slot.lineup_key);
+    const inherited = slot.fallback_key ? readLineupRole(config.lineup, slot.fallback_key) : null;
+    const effective = value ?? inherited;
+    const inheritLabel = slot.fallback_key ? `同${roleMeta(slot.fallback_key).name}` : undefined;
     return (
       <Popover
         side="top"
@@ -848,32 +961,49 @@ function ModelMenu({ config, models, modelsError, onReloadModels, onChange }: {
         className="w-[380px]"
         wrapperClassName="inline-flex min-w-0 max-w-full shrink"
         trigger={({ toggle, open }) => (
-          <button type="button" onClick={toggle} title={`智能体模型：${effective.model}${value ? "" : "（同评审）"}`}
+          <button
+            type="button"
+            onClick={toggle}
+            title={effective ? `${slot.label}模型：${effective.model}${value ? "" : inheritLabel ? `（${inheritLabel}）` : ""}` : slot.label}
             className={cn(BAR_BTN, "min-w-0 max-w-full shrink sm:max-w-[180px]", open ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg")}>
-            <span className="min-w-0 truncate">{roleLabel(effective)}</span>
+            <span className="min-w-0 truncate">{roleLabel(effective) || "—"}</span>
             <ChevronDown size={12} className="shrink-0 text-subtle" />
           </button>
         )}
       >
         {(close) => (
-          <ModelPicker role="direct" value={value} canInherit models={models} modelsError={modelsError} onReloadModels={onReloadModels}
-            onChange={(rc) => onChange({ ...config.lineup, direct: rc })} onClose={close} seed={config.lineup.critic} />
+          <ModelPicker
+            role={slot.id}
+            roleLabel={slot.label}
+            inheritLabel={inheritLabel}
+            value={value}
+            canInherit={!!slot.fallback_key}
+            models={models}
+            modelsError={modelsError}
+            onReloadModels={onReloadModels}
+            onChange={(rc) => onChange(writeLineupRole(config.lineup, slot.lineup_key, rc))}
+            onClose={close}
+            seed={inherited}
+          />
         )}
       </Popover>
     );
   }
-  const dots = discuss ? (["explorer", "critic", "converger"] as const) : (["explorer", "critic", "converger", "executor"] as const);
+  const lineupSummary = activeMode.lineup_summary || `${activeMode.name}阵容`;
   return (
     <Popover
       side="top"
       align="right"
       className="w-[340px]"
       trigger={({ toggle, open }) => (
-        <button type="button" onClick={toggle} title={discuss ? "讨论阵容：不涉及执行者" : "协作阵容：每个角色用哪个模型"}
+        <button type="button" onClick={toggle} title={lineupSummary}
           className={cn(BAR_BTN, open ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg")}>
           <span className="flex -space-x-[3px]">
-            {dots.map((r) => (
-              <span key={r} className={cn("h-2 w-2 rounded-full ring-[1.5px] ring-panel", ROLE_META[r].dot)} />
+            {roles.map((slot) => (
+              <span
+                key={`${slot.id}:${slot.lineup_key}`}
+                className={cn("h-2 w-2 rounded-full ring-[1.5px] ring-panel", roleMeta(slot.id).dot, slot.optional && "opacity-55")}
+              />
             ))}
           </span>
           <span>阵容</span>
@@ -883,14 +1013,8 @@ function ModelMenu({ config, models, modelsError, onReloadModels, onChange }: {
     >
       {() => (
         <div className="p-1.5">
-          <MenuLabel className="pt-1">
-            {research
-              ? "科研阵容：假说探索 ⇄ 红队证伪 → 实验设计 → 对照执行"
-              : discuss
-                ? "讨论阵容：发散 ⇄ 评议 → 总结（不执行）"
-                : "协作阵容：发散 → 评审 → 收敛 → 执行"}
-          </MenuLabel>
-          <RoleBar vertical popSide="top" config={config} models={models} modelsError={modelsError} onReloadModels={onReloadModels} onChange={onChange} />
+          <MenuLabel className="pt-1">{lineupSummary}</MenuLabel>
+          <RoleBar vertical popSide="top" config={config} modeSpec={activeMode} models={models} modelsError={modelsError} onReloadModels={onReloadModels} onChange={onChange} />
         </div>
       )}
     </Popover>

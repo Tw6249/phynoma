@@ -47,3 +47,16 @@ export const ROLE_META: Record<Role, RoleMeta> = {
     soft: "bg-cyan-500/10", dot: "bg-cyan-500", ring: "border-cyan-500/40",
   },
 };
+
+export function roleMeta(role: string): RoleMeta {
+  const hit = (ROLE_META as Record<string, RoleMeta | undefined>)[role];
+  if (hit) return hit;
+  return {
+    name: role,
+    icon: Sparkles,
+    text: "text-muted",
+    soft: "bg-soft",
+    dot: "bg-mode",
+    ring: "border-mode/40",
+  };
+}

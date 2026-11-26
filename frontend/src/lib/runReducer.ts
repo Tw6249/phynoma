@@ -3,11 +3,13 @@
  * 实时与回放共用同一个 reducer，所以历史会话看到的和当时看到的一样。
  */
 import type {
+  ArtifactEnvelope,
   CriterionCheck,
   ExecutionSpec,
   ExperimentPlan,
   HypothesisItem,
   Issue,
+  ModeSpec,
   ResearchVerdict,
   Role,
   RunEvent,
@@ -131,7 +133,7 @@ export interface RunState {
   researchVerdict: { planTitle: string; verdict: ResearchVerdict } | null;
   savedHypothesis: HypothesisItem | null;
   rounds: number;
-  awaiting: { spec?: ExecutionSpec; experimentPlan?: ExperimentPlan; forced: boolean } | null;
+  awaiting: { spec?: ExecutionSpec; experimentPlan?: ExperimentPlan; artifact?: ArtifactEnvelope; forced: boolean } | null;
   status: RunStatus;
   finalOutput: string | null;
   error: string | null;
@@ -293,7 +295,7 @@ export function applyEvent(state: RunState, ev: RunEvent): RunState {
       return {
         ...s,
         status: "awaiting_approval",
-        awaiting: { spec: d.spec, experimentPlan: d.experiment_plan, forced: !!d.forced },
+        awaiting: { spec: d.spec, experimentPlan: d.experiment_plan, artifact: d.artifact, forced: !!d.forced },
         spec: s.spec ?? d.spec ?? null,
         experimentPlan: s.experimentPlan ?? d.experiment_plan ?? null,
         totals: { cost_usd: d.cost_usd ?? s.runCost, tokens: d.tokens ?? 0, active_ms: d.active_ms ?? 0, cost_unknown: !!d.cost_unknown },
@@ -463,13 +465,22 @@ export function applyEvent(state: RunState, ev: RunEvent): RunState {
 }
 
 /** 最终交付所在的步骤：最后一个执行者 / 直答步骤。其余步骤进入协作抽屉。 */
-export function finalStepIndex(state: RunState, mode?: string): number {
+export function finalStepIndex(state: RunState, mode?: string, modeSpec?: ModeSpec | null): number {
+  if (modeSpec) {
+    if (modeSpec.final_step_roles.length === 0) return -1;
+    const allowed = new Set(modeSpec.final_step_roles);
+    for (let i = state.steps.length - 1; i >= 0; i--) {
+      const st = state.steps[i];
+      if (allowed.has(st.role) && !st.interrupted && !st.structured) return i;
+    }
+    return -1;
+  }
   if (mode === "research") return -1;
   for (let i = state.steps.length - 1; i >= 0; i--) {
     const r = state.steps[i].role;
     if (r === "executor" || r === "direct") return i;
   }
-  if (mode === "discuss") {
+  if (mode === "discuss" || mode === "council") {
     for (let i = state.steps.length - 1; i >= 0; i--) {
       const st = state.steps[i];
       if (st.role === "converger" && !st.interrupted && !st.structured) return i;

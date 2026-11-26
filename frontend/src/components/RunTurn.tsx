@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertCircle, Check, Compass, Copy, FlaskConical, GitBranch, GitFork, MessageSquareText, Play, RotateCcw } from "lucide-react";
-import type { RunConfig, RunEvent, RunRow, RunStatus } from "../lib/types";
+import type { ModeSpec, RunConfig, RunEvent, RunRow, RunStatus } from "../lib/types";
 import { useRunStream } from "../hooks/useRunStream";
 import { fmtCost, fmtDuration, fmtStamp, fmtTokens } from "../lib/format";
 import { useWorkbench, type AgentCommand } from "../workbench/WorkbenchContext";
@@ -16,6 +16,7 @@ import { cn, MenuItem, MenuLabel, MenuSeparator, Popover, Tip } from "./ui";
 interface Props {
   run: RunRow;
   initialEvents?: RunEvent[];
+  modeSpec?: ModeSpec | null;
   onStatus: (runId: string, status: RunStatus) => void;
   onRewind?: (runId: string) => Promise<void>;
   onFork?: (runId: string, opts: { includeRun: boolean; createWorktree?: boolean }) => Promise<void>;
@@ -26,7 +27,7 @@ interface Props {
   showStamp?: boolean;
 }
 
-function RunTurnImpl({ run, initialEvents, onStatus, onRewind, onFork, onTransition, onSeedResearch, isGitWorkspace, isLast, showStamp }: Props) {
+function RunTurnImpl({ run, initialEvents, modeSpec, onStatus, onRewind, onFork, onTransition, onSeedResearch, isGitWorkspace, isLast, showStamp }: Props) {
   const wb = useWorkbench();
   const dlg = useDialog();
   const { fileChanged, reportCommands, hypothesesChanged, openHypotheses } = wb;
@@ -46,7 +47,13 @@ function RunTurnImpl({ run, initialEvents, onStatus, onRewind, onFork, onTransit
   const [forking, setForking] = useState(false);
   const discuss = run.config.mode === "discuss";
   const research = run.config.mode === "research";
-  const collab = run.config.mode === "collab" || run.config.mode === "plan" || discuss || research;
+  const readOnlyMode = modeSpec ? modeSpec.capabilities.forced_permission === "read_only" : discuss;
+  const collab =
+    run.config.mode === "collab"
+    || run.config.mode === "plan"
+    || discuss
+    || research
+    || (modeSpec ? modeSpec.stages.length > 1 : false);
 
   useEffect(() => {
     onStatus(run.id, state.status);
@@ -69,7 +76,10 @@ function RunTurnImpl({ run, initialEvents, onStatus, onRewind, onFork, onTransit
     if (commands.length) reportCommands(run.id, commands);
   }, [commands, run.id, reportCommands]);
 
-  const built = useMemo(() => buildLog(state, run.final_output ?? "", run.config.mode), [state, run.final_output, run.config.mode]);
+  const built = useMemo(
+    () => buildLog(state, run.final_output ?? "", run.config.mode, modeSpec),
+    [state, run.final_output, run.config.mode, modeSpec],
+  );
   const statsByPath = useMemo(() => new Map((state.changes ?? []).map((c) => [c.path, c])), [state.changes]);
   const fs = built.finalStep;
   const canRewind = !!onRewind && state.status !== "running";
@@ -119,7 +129,7 @@ function RunTurnImpl({ run, initialEvents, onStatus, onRewind, onFork, onTransit
       />
 
       <div className="mt-6 space-y-3.5">
-        <WorkLog runId={run.id} state={state} built={built} collab={collab} discuss={discuss} research={research} statsByPath={statsByPath} />
+        <WorkLog runId={run.id} state={state} built={built} collab={collab} discuss={discuss} research={research} modeSpec={modeSpec} statsByPath={statsByPath} />
 
         {state.questions.map((q) => (
           <QuestionBar key={q.id} runId={run.id} q={q} />
@@ -241,7 +251,7 @@ function RunTurnImpl({ run, initialEvents, onStatus, onRewind, onFork, onTransit
             visible={!!isLast}
             model={fs ? fs.picked ?? fs.actualModel ?? fs.model : null}
             engine={run.config.engine}
-            collab={collab && !discuss}
+            collab={collab && !readOnlyMode}
             cost={state.totals?.cost_usd ?? null}
             costUnknown={!!state.totals?.cost_unknown}
             tokens={state.totals?.tokens ?? null}

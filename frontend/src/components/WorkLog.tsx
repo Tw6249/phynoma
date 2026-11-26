@@ -7,8 +7,8 @@ import { Brain, Check, ChevronRight, Compass, Minimize2 } from "lucide-react";
 import type { ChangeSummary, RunState, Step, ToolCall } from "../lib/runReducer";
 import type { SteeringNote } from "../lib/runReducer";
 import { finalStepIndex } from "../lib/runReducer";
-import { ROLE_META } from "../lib/roles";
-import type { Role } from "../lib/types";
+import { roleMeta } from "../lib/roles";
+import type { ModeSpec } from "../lib/types";
 import { fmtCost, fmtDuration } from "../lib/format";
 import { Markdown } from "./Markdown";
 import { StepRow } from "./StepCard";
@@ -30,8 +30,8 @@ export interface BuiltLog {
   finalStep: Step | null;
 }
 
-export function buildLog(state: RunState, fallbackAnswer: string, mode?: string): BuiltLog {
-  const fi = finalStepIndex(state, mode);
+export function buildLog(state: RunState, fallbackAnswer: string, mode?: string, modeSpec?: ModeSpec | null): BuiltLog {
+  const fi = finalStepIndex(state, mode, modeSpec);
   let lastConverger = -1;
   state.steps.forEach((s, i) => s.role === "converger" && (lastConverger = i));
   const raw: LogItem[] = [];
@@ -107,24 +107,39 @@ export function buildLog(state: RunState, fallbackAnswer: string, mode?: string)
 }
 
 /** 运行中：现在正在做什么 */
-function currentActivity(state: RunState, built: BuiltLog): string {
+function currentActivity(state: RunState, built: BuiltLog, modeSpec?: ModeSpec | null): string {
   const tools = state.steps.flatMap((s) => s.tools);
   if (tools.some((t) => t.status === "awaiting_approval")) return "等待你批准命令";
   const runningTool = [...tools].reverse().find((t) => t.status === "running");
   if (runningTool) return describeTool(runningTool);
-  const st = [...state.steps].reverse().find((s) => s.status === "running");
+  const runningSteps = state.steps.filter((s) => s.status === "running");
+  const labelForRole = (role: string) =>
+    modeSpec?.stages.find((stage) => stage.role === role)?.label
+    ?? modeSpec?.roles.find((slot) => slot.id === role)?.label
+    ?? roleMeta(role).name;
+  if (runningSteps.length > 1) {
+    const names = Array.from(new Set(runningSteps.map((s) => labelForRole(s.role))));
+    return `${names.join(" · ")} 并行思考中`;
+  }
+  const st = runningSteps[runningSteps.length - 1];
   if (!st) return state.steps.length ? "正在整理" : "正在准备";
   if (st === built.finalStep) {
-    if (st.role === "converger") return built.answer.trim() ? "正在汇总讨论共识" : "总结者正在整理共识";
+    if (st.role === "converger") {
+      if (modeSpec && modeSpec.id !== "discuss") {
+        const roleName = labelForRole(st.role);
+        return built.answer.trim() ? `${roleName}正在输出结论` : `${roleName}正在整理结果`;
+      }
+      return built.answer.trim() ? "正在汇总讨论共识" : "总结者正在整理共识";
+    }
     if (st.role === "executor") return built.answer.trim() ? "执行者正在输出" : "执行者正在工作";
     return built.answer.trim() ? "正在回复" : "正在思考";
   }
-  const m = ROLE_META[st.role];
+  const roleName = labelForRole(st.role);
   const doing: Record<string, string> = {
     explorer: "发表观点与方案", planner: "只读调研规划", critic: "评议核查", converger: "汇总收敛",
     verifier: "实测验收", executor: "执行", subagent: "执行子任务",
   };
-  return `${m.name}${st.round ? `（第 ${st.round} 轮）` : ""}正在${doing[st.role] ?? "工作"}`;
+  return `${roleName}${st.round ? `（第 ${st.round} 轮）` : ""}正在${doing[st.role] ?? "工作"}`;
 }
 
 /** 独立 1Hz 秒表组件，避免计时刷新触发整个 WorkLog 与 StepCard 子树重渲染 */
@@ -139,12 +154,16 @@ function LivePipelineStepper({
   state,
   discuss,
   research,
+  modeSpec,
 }: {
   state: RunState;
   discuss: boolean;
   research: boolean;
+  modeSpec?: ModeSpec | null;
 }) {
-  const stages: { role: Role; label: string }[] = research
+  const baseStages: { role: string; label: string }[] = modeSpec && modeSpec.stages.length > 0
+    ? modeSpec.stages.map((stage) => ({ role: stage.role, label: stage.label }))
+    : research
     ? [
         { role: "explorer", label: "假说探索" },
         { role: "critic", label: "红队证伪" },
@@ -165,18 +184,34 @@ function LivePipelineStepper({
           { role: "executor", label: "执行" },
           { role: "verifier", label: "验收" },
         ];
+  const stages = [...baseStages];
+  if (modeSpec) {
+    for (const slot of modeSpec.roles) {
+      if (!slot.optional) continue;
+      if (stages.some((stage) => stage.role === slot.id)) continue;
+      if (state.steps.some((step) => step.role === slot.id)) {
+        const insertAt = Math.max(0, stages.length - 1);
+        stages.splice(insertAt, 0, { role: slot.id, label: slot.label });
+      }
+    }
+  }
 
-  const activeStep = [...state.steps].reverse().find((s) => s.status === "running");
-  const doneRoles = new Set(state.steps.filter((s) => s.status === "done").map((s) => s.role));
-  const activeRole = activeStep?.role ?? null;
-  const activeIdx = activeRole ? stages.findIndex((s) => s.role === activeRole) : -1;
+  const runningSteps = state.steps.filter((s) => s.status === "running");
+  const runningByRole = new Map<string, Step>(runningSteps.map((s) => [s.role, s]));
+  const doneRoles = new Set<string>(state.steps.filter((s) => s.status === "done").map((s) => s.role));
+  const activeIndices = stages.reduce<number[]>((acc, st, idx) => {
+    if (runningByRole.has(st.role)) acc.push(idx);
+    return acc;
+  }, []);
+  const maxActiveIdx = activeIndices.length > 0 ? Math.max(...activeIndices) : -1;
 
   return (
     <div className="mb-2.5 flex flex-wrap items-center gap-1 rounded-xl border border-hairline bg-panel/65 px-2.5 py-1.5 text-[11.5px] shadow-pill">
       {stages.map((st, idx) => {
-        const isActive = st.role === activeRole;
-        const isDone = !isActive && (doneRoles.has(st.role) || (activeIdx > idx && state.steps.length > 0));
-        const meta = ROLE_META[st.role];
+        const activeStep = runningByRole.get(st.role);
+        const isActive = !!activeStep;
+        const isDone = !isActive && (doneRoles.has(st.role) || (maxActiveIdx > idx && state.steps.length > 0));
+        const meta = roleMeta(st.role);
         return (
           <div key={st.role} className="flex items-center gap-1">
             <span
@@ -218,7 +253,7 @@ function LivePipelineStepper({
 }
 
 function WorkLogImpl({
-  runId, state, built, collab, discuss = false, research = false, statsByPath,
+  runId, state, built, collab, discuss = false, research = false, modeSpec, statsByPath,
 }: {
   runId: string;
   state: RunState;
@@ -226,6 +261,7 @@ function WorkLogImpl({
   collab: boolean;
   discuss?: boolean;
   research?: boolean;
+  modeSpec?: ModeSpec | null;
   statsByPath: Map<string, ChangeSummary>;
 }) {
   const live = state.status === "running";
@@ -235,13 +271,20 @@ function WorkLogImpl({
   useEffect(() => setOverride(null), [auto]);
   const open = override ?? auto;
   const elapsed = state.totals?.active_ms ?? null;
-  const current = useMemo(() => (live ? currentActivity(state, built) : ""), [live, state, built]);
+  const current = useMemo(() => (live ? currentActivity(state, built, modeSpec) : ""), [live, state, built, modeSpec]);
 
   if (built.items.length === 0 && !live) return null;
 
   const passed = state.steps.some((s) => s.verdict?.passed);
   let label: string;
-  if (awaiting) label = `${research ? "实验方案已设计，等待你审阅" : "已收敛，等待你确认"} · 用时 ${fmtDuration(elapsed)}`;
+  if (awaiting) {
+    const awaitingTitle = research
+      ? "实验方案已设计，等待你审阅"
+      : state.awaiting?.artifact?.title && modeSpec && modeSpec.id !== "collab" && modeSpec.id !== "plan"
+        ? `${state.awaiting.artifact.title}，等待你确认`
+        : "已收敛，等待你确认";
+    label = `${awaitingTitle} · 用时 ${fmtDuration(elapsed)}`;
+  }
   else if (state.status === "failed") label = `出错 · 用时 ${fmtDuration(elapsed)}`;
   else if (state.status === "cancelled") label = `已停止 · 用时 ${fmtDuration(elapsed)}`;
   else if (research) {
@@ -267,6 +310,16 @@ function WorkLogImpl({
     ];
     label = `${parts.filter(Boolean).join(" · ")} · 用时 ${fmtDuration(elapsed)}`;
   }
+  else if (modeSpec && modeSpec.stages.length > 1 && modeSpec.id !== "collab") {
+    const steerCount = state.steerings.filter((x) => x.kind !== "converge").length;
+    const parts = [
+      modeSpec.name,
+      state.steps.length > 1 ? `${state.steps.length} 步` : "",
+      steerCount > 0 ? `插话 ${steerCount} 次` : "",
+      modeSpec.capabilities.forced_permission === "read_only" ? "只读" : "",
+    ];
+    label = `${parts.filter(Boolean).join(" · ")} · 用时 ${fmtDuration(elapsed)}`;
+  }
   else if (collab) {
     const steerCount = state.steerings.filter((x) => x.kind !== "converge").length;
     const parts = [
@@ -277,7 +330,8 @@ function WorkLogImpl({
     label = `${parts.filter(Boolean).join(" · ")} · 用时 ${fmtDuration(elapsed)}`;
   } else label = `用时 ${fmtDuration(elapsed)}`;
 
-  const showStepper = (live || awaiting) && (collab || discuss || research) && state.steps.some((s) => s.role !== "direct" && s.role !== "planner");
+  const multiStage = modeSpec ? modeSpec.stages.length > 1 : (collab || discuss || research);
+  const showStepper = (live || awaiting) && multiStage && state.steps.some((s) => s.role !== "direct" && s.role !== "planner");
   const stepIndices = built.items.reduce<number[]>((acc, it, idx) => {
     if (it.kind === "step") acc.push(idx);
     return acc;
@@ -315,7 +369,7 @@ function WorkLogImpl({
 
       <Collapse open={open && (built.items.length > 0 || showStepper)}>
         <div className="mb-3 pt-1">
-          {showStepper && <LivePipelineStepper state={state} discuss={discuss} research={research} />}
+          {showStepper && <LivePipelineStepper state={state} discuss={discuss} research={research} modeSpec={modeSpec} />}
           <div className="space-y-px">
             {state.compactions.map((c, i) => (
               <div key={`cmp-${i}`} className="my-1 inline-flex items-center gap-1.5 rounded-md border border-hairline bg-soft/75 px-2 py-0.5 text-[11.5px] tabular-nums text-subtle">
@@ -366,7 +420,7 @@ function WorkLogImpl({
                       experimentPlan={it.withSpec ? state.experimentPlan : undefined}
                       experimentPlanForced={state.experimentPlanForced}
                       experimentPlanEdited={state.experimentPlanEdited}
-                      showDigest={collab || discuss || research}
+                      showDigest={multiStage}
                       hasNextStep={stepIndices.length > 1 && idx < lastStepItemIdx}
                     />
                   );

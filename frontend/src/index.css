@@ -51,12 +51,13 @@
   color-scheme: light;
 }
 
-/* 5 种认知模式的克制氛围色（仅用于微光、聚焦环与极细光带） */
+/* 认知模式的克制氛围色（仅用于微光、聚焦环与极细光带） */
 :root[data-mode="direct"] { --mode-accent: var(--accent); }
 :root[data-mode="plan"] { --mode-accent: 99 102 241; }
 :root[data-mode="collab"] { --mode-accent: 139 92 246; }
 :root[data-mode="discuss"] { --mode-accent: 14 165 233; }
 :root[data-mode="research"] { --mode-accent: 13 148 136; }
+:root[data-mode="council"] { --mode-accent: 217 119 6; }
 
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
@@ -98,6 +99,7 @@
   :root:not(.light)[data-mode="collab"] { --mode-accent: 167 139 250; }
   :root:not(.light)[data-mode="discuss"] { --mode-accent: 56 189 248; }
   :root:not(.light)[data-mode="research"] { --mode-accent: 45 212 191; }
+  :root:not(.light)[data-mode="council"] { --mode-accent: 251 191 36; }
 }
 
 :root.dark {
@@ -139,6 +141,7 @@
 :root.dark[data-mode="collab"] { --mode-accent: 167 139 250; }
 :root.dark[data-mode="discuss"] { --mode-accent: 56 189 248; }
 :root.dark[data-mode="research"] { --mode-accent: 45 212 191; }
+:root.dark[data-mode="council"] { --mode-accent: 251 191 36; }
 
 :root { --font-mono: theme("fontFamily.mono"); } /* 给 CodeMirror 等 JS 样式用同一套代码字体 */
 

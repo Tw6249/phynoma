@@ -17,6 +17,7 @@ from .core.contracts import ExecutionSpec, Lineup, RoleConfig, RunConfig
 from .core.gateway import MagpieGateway
 from .core.roles import spec_markdown
 from .core.tools import ToolBox
+from .modes import ModeRequest, ModeRuntime, ResumeRequest, default_registry
 from .workspace.changes import ChangeTracker
 from .workspace.fs import Workspace
 
@@ -81,12 +82,15 @@ async def main_async(a: argparse.Namespace) -> int:
                 setattr(lineup, role, RoleConfig(model=m, effort=getattr(lineup, role).effort,
                                                  temperature=getattr(lineup, role).temperature))
         cfg = RunConfig(mode=a.mode, lineup=lineup, max_rounds=a.rounds, pass_score=a.pass_score,
-                        verify=a.verify, tools=a.tools, budget_usd=a.budget, permission=a.permission,
-                        engine=a.engine)
+                        require_approval=a.approve, verify=a.verify, tools=a.tools, budget_usd=a.budget,
+                        permission=a.permission, engine=a.engine)
+        registry = default_registry()
+        mode = registry.require(cfg.mode)
+        caps = mode.spec.capabilities
         run_id = f"cli-{uuid.uuid4().hex[:10]}"
         emit = printer(not a.quiet and not a.json)
         ws = Workspace(a.workspace) if a.workspace else None
-        tracker = ChangeTracker(SNAPSHOTS, run_id, ws) if ws else None
+        tracker = ChangeTracker(SNAPSHOTS, run_id, ws) if (ws and caps.tracks_file_changes) else None
 
         async def approve(d: dict) -> str:
             if a.json:
@@ -99,45 +103,52 @@ async def main_async(a: argparse.Namespace) -> int:
             return {"y": "approve", "p": "allow_prefix", "a": "always"}.get(ans.strip().lower(), "deny")
 
         toolbox = ToolBox(
-            gw, run_id, web_search="web_search" in cfg.tools, workspace=ws, permission=a.permission,
+            gw, run_id, web_search="web_search" in cfg.tools, workspace=ws,
+            permission=caps.forced_permission or a.permission,
             tracker=tracker, emit=emit, approve=approve, spill_dir=SNAPSHOTS / run_id / "outputs",
         )
         ctx = pipeline.RunContext(
             run_id=run_id, gateway=gw, config=cfg, emit=emit, toolbox=toolbox,
-            instructions=roles.load_instructions(ws.root) if ws else "",
+            instructions=roles.load_instructions(ws.root) if (ws and caps.load_instructions) else "",
         )
 
         async def delegate(sub_task: str, read_only: bool, model: str | None, call_id: str) -> str:
             return await pipeline.run_subagent(ctx, sub_task, read_only=read_only, model=model, call_id=call_id)
 
-        toolbox.delegate_fn = delegate
+        if caps.allow_delegate:
+            toolbox.delegate_fn = delegate
         if not a.json:
             print(f"{DIM}Magpie {hello.get('version')} · run {run_id}{RESET}")
+        rt = ModeRuntime(ctx=ctx, scope_key=str(ws.root) if ws else run_id)
         try:
-            if cfg.mode == "direct":
-                output = await pipeline.direct(ctx, a.task, [])
-            elif cfg.mode == "plan":
-                spec = await pipeline.plan_spec(ctx, a.task, [])
-                if a.approve and not a.json:
-                    ans = input(f"\n{BOLD}批准执行？[Y/n] {RESET}").strip().lower()
-                    if ans == "n":
-                        print("已取消。")
-                        return 0
-                output = await pipeline.execute(ctx, spec)
-            else:
-                d = await pipeline.deliberate(ctx, a.task, [])
-                spec = d.spec
+            outcome = await mode.start(rt, ModeRequest(task=a.task, history=[], scope_key=rt.scope_key, has_workspace=bool(ws)))
+            while outcome.status == "awaiting_approval":
+                edited = outcome.artifact.data if outcome.artifact else None
                 if a.approve and not a.json:
                     ans = input(f"\n{BOLD}批准执行？[Y/n/e=编辑 JSON] {RESET}").strip().lower()
                     if ans == "n":
                         print("已取消。")
                         return 0
-                    if ans == "e":
-                        p = Path(f"{run_id}.spec.json")
-                        p.write_text(json.dumps(spec.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
+                    if ans == "e" and edited is not None:
+                        p = Path(f"{run_id}.artifact.json")
+                        p.write_text(json.dumps(edited, ensure_ascii=False, indent=2), encoding="utf-8")
                         input(f"已写出 {p}，编辑后回车继续…")
-                        spec = ExecutionSpec.model_validate_json(p.read_text(encoding="utf-8"))
-                output = await pipeline.execute(ctx, spec)
+                        edited = json.loads(p.read_text(encoding="utf-8"))
+                outcome = await mode.resume(
+                    rt,
+                    ResumeRequest(
+                        kind="approve",
+                        action="execute",
+                        edited_artifact=edited,
+                        stored_spec=edited,
+                        checkpoint=outcome.checkpoint,
+                        task=a.task,
+                        history=[],
+                        scope_key=rt.scope_key,
+                        has_workspace=bool(ws),
+                    ),
+                )
+            output = outcome.output
         except pipeline.BudgetExceeded:
             if a.json:
                 print(json.dumps({"status": "budget_exceeded", "run_id": run_id, "cost_usd": ctx.spent_usd, "tokens": ctx.tokens}, ensure_ascii=False))
@@ -171,7 +182,7 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description="多智能体协作（命令行）")
     p.add_argument("task")
-    p.add_argument("--mode", choices=["collab", "direct", "plan"], default="collab")
+    p.add_argument("--mode", choices=default_registry().ids(), default="collab")
     p.add_argument("--engine", choices=["builtin", "codex"], default="builtin")
     p.add_argument("--rounds", type=int, default=2)
     p.add_argument("--pass-score", type=int, default=7)

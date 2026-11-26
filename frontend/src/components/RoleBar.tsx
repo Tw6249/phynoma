@@ -1,44 +1,96 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, Image as ImageIcon, RefreshCw, Route, Search } from "lucide-react";
-import type { Lineup, ModelInfo, RoleConfig, RunConfig } from "../lib/types";
-import { ROLE_META } from "../lib/roles";
+import type { Lineup, ModeSpec, ModelInfo, RoleConfig, RunConfig } from "../lib/types";
+import { roleMeta } from "../lib/roles";
 import { fmtCtx, fmtPrice } from "../lib/format";
 import { Badge, cn, Popover } from "./ui";
 
 type EditableRole = "explorer" | "critic" | "converger" | "executor" | "direct";
 const COLLAB_ROLES: EditableRole[] = ["explorer", "critic", "converger", "executor"];
 const DISCUSS_ROLES: EditableRole[] = ["explorer", "critic", "converger"];
+const CORE_LINEUP_KEYS = new Set<string>(["explorer", "critic", "converger", "executor", "direct"]);
 const FALLBACK_EFFORTS = ["low", "medium", "high"];
 export const EFFORT_CN: Record<string, string> = { minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
 const INHERITS: Partial<Record<EditableRole, string>> = { converger: "同评审", direct: "同评审" };
 
+export function readLineupRole(lineup: Lineup, key: string): RoleConfig | null {
+  if (key === "explorer") return lineup.explorer;
+  if (key === "critic") return lineup.critic;
+  if (key === "converger") return lineup.converger;
+  if (key === "executor") return lineup.executor;
+  if (key === "direct") return lineup.direct;
+  return lineup.extra?.[key] ?? null;
+}
+
+export function writeLineupRole(lineup: Lineup, key: string, rc: RoleConfig | null): Lineup {
+  if (CORE_LINEUP_KEYS.has(key)) {
+    return { ...lineup, [key]: rc };
+  }
+  const nextExtra = { ...(lineup.extra ?? {}) };
+  if (rc) nextExtra[key] = rc;
+  else delete nextExtra[key];
+  return { ...lineup, extra: nextExtra };
+}
+
 interface Props {
   config: RunConfig;
+  modeSpec?: ModeSpec | null;
   models: ModelInfo[];
   modelsError: string | null;
   onReloadModels: () => void;
   onChange: (lineup: Lineup) => void;
 }
 
-export function RoleBar({ config, models, modelsError, onReloadModels, onChange, vertical, popSide = "bottom" }: Props & { vertical?: boolean; popSide?: "top" | "bottom" }) {
-  const roles: EditableRole[] =
+export function RoleBar({ config, modeSpec, models, modelsError, onReloadModels, onChange, vertical, popSide = "bottom" }: Props & { vertical?: boolean; popSide?: "top" | "bottom" }) {
+  const legacyRoles: EditableRole[] =
     config.mode === "direct" ? ["direct"] : config.mode === "discuss" ? DISCUSS_ROLES : COLLAB_ROLES;
-  const set = (role: EditableRole, rc: RoleConfig | null) => onChange({ ...config.lineup, [role]: rc });
+  const slots = modeSpec && modeSpec.roles.length > 0
+    ? modeSpec.roles.map((slot) => {
+        const fallbackSlot = slot.fallback_key
+          ? modeSpec.roles.find((candidate) => candidate.lineup_key === slot.fallback_key || candidate.id === slot.fallback_key)
+          : null;
+        return {
+          id: slot.id,
+          lineupKey: slot.lineup_key,
+          label: slot.label || roleMeta(slot.id).name,
+          fallbackKey: slot.fallback_key,
+          inheritLabel: slot.fallback_key
+            ? `同${fallbackSlot?.label ?? roleMeta(slot.fallback_key).name}`
+            : null,
+          optional: !!slot.optional,
+          description: slot.description,
+        };
+      })
+    : legacyRoles.map((role) => ({
+        id: role,
+        lineupKey: role,
+        label: roleMeta(role).name,
+        fallbackKey: role === "converger" || role === "direct" ? "critic" : null,
+        inheritLabel: INHERITS[role] ?? null,
+        optional: false,
+        description: "",
+      }));
+
+  const set = (lineupKey: string, rc: RoleConfig | null) => onChange(writeLineupRole(config.lineup, lineupKey, rc));
 
   return (
     <div className={cn("flex min-w-0 gap-1.5", vertical ? "flex-col items-stretch" : "flex-wrap items-center")}>
-      {roles.map((role) => (
+      {slots.map((slot) => (
         <RoleCapsule
-          key={role}
+          key={`${slot.id}:${slot.lineupKey}`}
           wide={vertical}
           popSide={popSide}
-          role={role}
-          value={config.lineup[role]}
-          inherited={role === "converger" || role === "direct" ? config.lineup.critic : null}
+          role={slot.id}
+          roleLabel={slot.label}
+          inheritLabel={slot.inheritLabel}
+          optional={slot.optional}
+          description={slot.description}
+          value={readLineupRole(config.lineup, slot.lineupKey)}
+          inherited={slot.fallbackKey ? readLineupRole(config.lineup, slot.fallbackKey) : null}
           models={models}
           modelsError={modelsError}
           onReloadModels={onReloadModels}
-          onChange={(rc) => set(role, rc)}
+          onChange={(rc) => set(slot.lineupKey, rc)}
         />
       ))}
     </div>
@@ -46,11 +98,15 @@ export function RoleBar({ config, models, modelsError, onReloadModels, onChange,
 }
 
 function RoleCapsule({
-  role, value, inherited, models, modelsError, onReloadModels, onChange, wide, popSide,
+  role, roleLabel, inheritLabel, optional, description, value, inherited, models, modelsError, onReloadModels, onChange, wide, popSide,
 }: {
   wide?: boolean;
   popSide?: "top" | "bottom";
-  role: EditableRole;
+  role: string;
+  roleLabel?: string;
+  inheritLabel?: string | null;
+  optional?: boolean;
+  description?: string;
   value: RoleConfig | null;
   inherited: RoleConfig | null;
   models: ModelInfo[];
@@ -58,10 +114,15 @@ function RoleCapsule({
   onReloadModels: () => void;
   onChange: (rc: RoleConfig | null) => void;
 }) {
-  const meta = ROLE_META[role];
+  const meta = roleMeta(role);
+  const displayName = roleLabel || meta.name;
   const Icon = meta.icon;
   const effective = value ?? inherited;
-  const label = value ? value.model : INHERITS[role] ?? "—";
+  const label = value ? value.model : inheritLabel ?? "—";
+  const baseTitle = effective
+    ? `${displayName}：${effective.model}${effective.effort ? ` · ${effective.effort}` : ""}`
+    : displayName;
+  const title = description ? `${baseTitle}（${description}）` : baseTitle;
 
   return (
     <Popover
@@ -72,15 +133,16 @@ function RoleCapsule({
         <button
           type="button"
           onClick={toggle}
-          title={effective ? `${meta.name}：${effective.model}${effective.effort ? ` · ${effective.effort}` : ""}` : meta.name}
+          title={title}
           className={cn(
             "flex items-center gap-2 text-[12.5px] transition-colors",
             wide ? "h-9 w-full rounded-lg px-2.5" : "h-8 max-w-[230px] rounded-full border border-line px-2.5",
+            optional && "opacity-75 hover:opacity-100",
             open ? "bg-hover" : "hover:bg-hover",
           )}
         >
-          <Icon size={13} className={meta.text} />
-          <span className={cn("font-medium", wide && "w-11 text-left")}>{meta.name}</span>
+          <Icon size={13} className={cn("shrink-0", meta.text)} />
+          <span className={cn("font-medium", wide && "w-14 shrink-0 truncate text-left")}>{displayName}</span>
           <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px] text-muted">{label}</span>
           {value?.effort && <span className="shrink-0 text-subtle">{EFFORT_CN[value.effort] ?? value.effort}</span>}
           <ChevronDown size={12} className="shrink-0 text-subtle" />
@@ -90,8 +152,10 @@ function RoleCapsule({
       {(close) => (
         <ModelPicker
           role={role}
+          roleLabel={displayName}
+          inheritLabel={inheritLabel ?? undefined}
           value={value}
-          canInherit={role in INHERITS}
+          canInherit={!!inheritLabel}
           models={models}
           modelsError={modelsError}
           onReloadModels={onReloadModels}
@@ -105,9 +169,11 @@ function RoleCapsule({
 }
 
 export function ModelPicker({
-  role, value, canInherit, models, modelsError, onReloadModels, onChange, onClose, seed,
+  role, roleLabel, inheritLabel, value, canInherit, models, modelsError, onReloadModels, onChange, onClose, seed,
 }: {
-  role: EditableRole;
+  role: string;
+  roleLabel?: string;
+  inheritLabel?: string;
   value: RoleConfig | null;
   canInherit: boolean;
   models: ModelInfo[];
@@ -118,7 +184,9 @@ export function ModelPicker({
   seed: RoleConfig | null;
 }) {
   const [q, setQ] = useState("");
-  const meta = ROLE_META[role];
+  const meta = roleMeta(role);
+  const displayName = roleLabel || meta.name;
+  const inheritText = inheritLabel || "同评审";
 
   const sections = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -156,7 +224,7 @@ export function ModelPicker({
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder={`为「${meta.name}」选择模型…`}
+          placeholder={`为「${displayName}」选择模型…`}
           className="min-w-0 flex-1 bg-transparent py-1 text-sm outline-none placeholder:text-subtle"
         />
         <button
@@ -182,8 +250,8 @@ export function ModelPicker({
               value === null && "bg-hover",
             )}
           >
-            <span>同评审</span>
-            <span className="text-xs text-subtle">沿用评审的模型与推理强度</span>
+            <span>{inheritText}</span>
+            <span className="text-xs text-subtle">沿用默认角色的模型与推理强度</span>
           </button>
         )}
         {modelsError && (

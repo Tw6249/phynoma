@@ -22,14 +22,25 @@ export const FALLBACK_CONFIG: RunConfig = {
   permission: "workspace",
   max_tool_rounds: 50,
   engine: "builtin",
+  mode_params: {},
 };
 
 /** 补齐新字段、去掉已废弃的值（旧版本存下的配置也能用） */
-export function normalizeConfig(c: Partial<RunConfig> | null | undefined): RunConfig {
-  const merged = { ...FALLBACK_CONFIG, ...(c ?? {}), lineup: { ...FALLBACK_CONFIG.lineup, ...(c?.lineup ?? {}) } };
+export function normalizeConfig(c: Partial<RunConfig> | null | undefined, validModes?: string[]): RunConfig {
+  const merged: RunConfig = {
+    ...FALLBACK_CONFIG,
+    ...(c ?? {}),
+    lineup: {
+      ...FALLBACK_CONFIG.lineup,
+      ...(c?.lineup ?? {}),
+      extra: { ...(c?.lineup?.extra ?? {}) },
+    },
+    mode_params: { ...(c?.mode_params ?? {}) },
+  };
   merged.tools = (merged.tools ?? []).filter((t) => t === "web_search");
   if (!["read_only", "workspace", "full"].includes(merged.permission)) merged.permission = "workspace";
-  if (!["research", "discuss", "collab", "direct", "plan"].includes(merged.mode)) merged.mode = "collab";
+  if (!merged.mode || typeof merged.mode !== "string") merged.mode = "collab";
+  else if (validModes && validModes.length > 0 && !validModes.includes(merged.mode)) merged.mode = "collab";
   if (!merged.max_tool_rounds) merged.max_tool_rounds = FALLBACK_CONFIG.max_tool_rounds;
   if (merged.engine !== "codex") merged.engine = "builtin";
   return merged;
