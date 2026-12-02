@@ -69,6 +69,8 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
+            os_key: linux
+            arches: "x64 arm64"
             script: build:linux
             artifact: phynoma-desktop-linux
             files: |
@@ -77,6 +79,8 @@ jobs:
               desktop/dist/Phynoma-*.tar.gz
               desktop/dist/latest-linux*.yml
           - os: macos-latest
+            os_key: mac
+            arches: "arm64 x64"
             script: build:mac
             artifact: phynoma-desktop-macos
             files: |
@@ -85,6 +89,8 @@ jobs:
               desktop/dist/latest-mac*.yml
               desktop/dist/*.blockmap
           - os: windows-latest
+            os_key: win
+            arches: "x64 arm64"
             script: build:win
             artifact: phynoma-desktop-windows
             files: |
@@ -94,9 +100,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Prepare bundled Python 3.12 runtime (${{ matrix.os_key }})
+        run: python scripts/prepare_python_runtime.py --os ${{ matrix.os_key }} --arches ${{ matrix.arches }}
       - name: Build frontend
         working-directory: frontend
         run: |
@@ -149,7 +160,7 @@ jobs:
           cat > release-notes.md <<'EOF'
           ## 下载与安装
 
-          > **前置依赖**：本机需安装 **Python 3.10+**（推荐 **3.11+**）。首次启动应用或 VS Code 插件时，会自动在独立用户数据目录中创建 `.venv` 并安装所需依赖（约 20–60 秒）；如需运行插件宿主或外部工具，建议同时安装 **Node.js 18+**。
+          > **桌面端零依赖开箱即用**：Windows / macOS / Linux 桌面安装包已内置完整的 **Python 3.12 运行时 + 后端依赖**，并自动复用内置 **Node.js 运行时**，**无需预先安装 Python 或 Node.js**，下载双击即开即用。（仅独立安装的 VS Code 插件 `.vsix` 需要本机 Python 3.10+）
 
           ### Windows
           - **安装版（推荐）**：下载 `Phynoma-*-win-x64-setup.exe`（或 ARM64 设备下载 `*-win-arm64-setup.exe`）双击安装。安装后支持在应用内 **设置 → 外观与通用 → 检查更新** 一键下载、校验 SHA-256 并重启升级。

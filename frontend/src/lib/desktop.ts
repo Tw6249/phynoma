@@ -45,7 +45,7 @@ export interface UpdateState {
   repo: string;
 }
 
-export const APP_VERSION = "0.3.0";
+export const APP_VERSION = "0.3.1";
 export const RELEASES_URL = "https://github.com/Tw6249/phynoma/releases";
 
 export type HostEvent =

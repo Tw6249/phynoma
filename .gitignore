@@ -18,6 +18,7 @@ frontend/dist/
 
 # Desktop & VS Code Extension build artifacts
 desktop/dist/
+desktop/runtime/
 vscode-extension/out/
 vscode-extension/media/web/
 vscode-extension/resources/

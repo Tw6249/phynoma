@@ -2,7 +2,7 @@
   "name": "phynoma",
   "displayName": "Phynoma",
   "description": "本地优先的多智能体协作工作台（智能体 / 规划 / 多模型协作 / 讨论 / 科研探索），无缝集成到 VS Code 侧边栏与编辑器标签页。",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "phynoma",
   "repository": {
     "type": "git",

@@ -1,7 +1,7 @@
 {
   "name": "phynoma-desktop",
   "productName": "Phynoma",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Phynoma native desktop shell for Windows, macOS, and Linux",
   "homepage": "https://github.com/Tw6249/phynoma",
@@ -60,6 +60,13 @@
       {
         "from": "../frontend/dist",
         "to": "frontend-dist",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "runtime/${os}-${arch}",
+        "to": "python",
         "filter": [
           "**/*"
         ]

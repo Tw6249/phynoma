@@ -1,6 +1,6 @@
 [project]
 name = "phynoma"
-version = "0.3.0"
+version = "0.3.1"
 description = "Phynoma — 本地优先的多智能体协作工作台"
 requires-python = ">=3.11"
 dependencies = [

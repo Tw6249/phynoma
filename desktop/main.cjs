@@ -66,7 +66,14 @@ function ensureUpdater() {
 }
 
 function augmentedEnv() {
-  const env = { ...process.env, PYTHONUTF8: "1", STUDIO_DATA: DATA_DIR, STUDIO_FRONTEND_DIST: FRONTEND_DIST };
+  const env = {
+    ...process.env,
+    PYTHONUTF8: "1",
+    PYTHONNOUSERSITE: "1",
+    STUDIO_DATA: DATA_DIR,
+    STUDIO_FRONTEND_DIST: FRONTEND_DIST,
+    STUDIO_ELECTRON_NODE: process.execPath,
+  };
   if (!IS_WIN) {
     const home = os.homedir();
     const extra = [
@@ -88,6 +95,18 @@ function augmentedEnv() {
     env.PATH = merged.join(path.delimiter);
   }
   return env;
+}
+
+function bundledPythonPath() {
+  const exeRel = IS_WIN ? "python.exe" : path.join("bin", "python3");
+  const candidates = [];
+  if (app.isPackaged) {
+    candidates.push(path.join(process.resourcesPath, "python", exeRel));
+  }
+  const osKey = IS_WIN ? "win" : IS_MAC ? "mac" : "linux";
+  const archKey = process.arch === "arm64" ? "arm64" : "x64";
+  candidates.push(path.join(__dirname, "runtime", `${osKey}-${archKey}`, exeRel));
+  return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
 function venvPythonIn(baseDir) {
@@ -114,6 +133,19 @@ function findSystemPython(env) {
         { cmd: "python3", prefixArgs: [] },
         { cmd: "python", prefixArgs: [] },
       ];
+  if (IS_WIN) {
+    const roots = [
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Programs", "Python") : null,
+      process.env.ProgramFiles || null,
+      "C:\\",
+    ].filter(Boolean);
+    for (const root of roots) {
+      for (const ver of ["Python313", "Python312", "Python311", "Python310"]) {
+        const exe = path.join(root, ver, "python.exe");
+        if (fs.existsSync(exe)) candidates.push({ cmd: exe, prefixArgs: [] });
+      }
+    }
+  }
   for (const minMinor of [11, 10]) {
     const check = `import sys; raise SystemExit(0 if sys.version_info >= (3, ${minMinor}) else 1)`;
     for (const cand of candidates) {
@@ -163,8 +195,14 @@ async function ensurePythonExecutable(env, onStatus) {
   if (process.env.STUDIO_PYTHON && fs.existsSync(process.env.STUDIO_PYTHON)) {
     return process.env.STUDIO_PYTHON;
   }
+  // 1. 打包桌面端优先使用内置自包含 Python 3.12 运行时（零外部依赖、秒开）
+  const bundled = bundledPythonPath();
+  if (app.isPackaged && bundled) {
+    return bundled;
+  }
   const repoVenv = venvPythonIn(BACKEND_DIR);
   if (repoVenv) return repoVenv;
+  if (bundled) return bundled;
 
   const reqFile = path.join(BACKEND_DIR, "requirements.txt");
   const venvDir = path.join(DATA_DIR, ".venv");

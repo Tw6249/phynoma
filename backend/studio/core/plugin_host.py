@@ -197,20 +197,21 @@ class PluginHostError(RuntimeError):
         self.status = status
 
 
-def find_node_binary() -> str | None:
+def find_node_runtime() -> tuple[str | None, dict[str, str]]:
+    """返回 (可执行路径, 额外环境变量)。优先使用系统 node，缺失时自动复用 Electron 内置 Node 运行时。"""
     env_bin = os.getenv("STUDIO_NODE_BIN", "").strip()
     if env_bin and Path(env_bin).is_file():
-        return env_bin
+        return env_bin, {}
     found = shutil.which("node")
     if found:
-        return found
+        return found, {}
     if sys.platform == "win32":
         for cand in (
             Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs" / "node.exe",
             Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "nodejs" / "node.exe",
         ):
             if cand.is_file():
-                return str(cand)
+                return str(cand), {}
     else:
         home = Path.home()
         for cand in (
@@ -222,8 +223,16 @@ def find_node_binary() -> str | None:
             home / ".fnm" / "current" / "bin" / "node",
         ):
             if cand.is_file():
-                return str(cand)
-    return None
+                return str(cand), {}
+    electron_node = os.getenv("STUDIO_ELECTRON_NODE", "").strip()
+    if electron_node and Path(electron_node).is_file():
+        return electron_node, {"ELECTRON_RUN_AS_NODE": "1"}
+    return None, {}
+
+
+def find_node_binary() -> str | None:
+    exe, _extra = find_node_runtime()
+    return exe
 
 
 def _parse_pkg_name(spec: str) -> str:
@@ -357,7 +366,7 @@ class PluginHostManager:
         async with self._lock:
             if self.running and self._port is not None:
                 return self._port
-            node = find_node_binary()
+            node, extra_env = find_node_runtime()
             if not node:
                 raise PluginHostError("未找到 Node.js 运行时（需 Node 18+），请安装 Node.js 或设置 STUDIO_NODE_BIN。", status=503)
             if not HOST_SCRIPT.is_file():
@@ -365,6 +374,7 @@ class PluginHostManager:
 
             self.plugin_dir.mkdir(parents=True, exist_ok=True)
             env = os.environ.copy()
+            env.update(extra_env)
             env["STUDIO_PLUGIN_DIR"] = str(self.plugin_dir)
             env["STUDIO_MAGPIE_DIR"] = str(self.magpie_dir)
             env["STUDIO_PLUGIN_TOKEN"] = self._token
