@@ -61,11 +61,13 @@ def _sync_plugin_providers(
     plugin_providers: list[dict[str, Any]],
     *,
     prune_missing: bool = False,
+    enable_signed_in: bool = False,
 ) -> list[str]:
     next_cfg, synced = ph.sync_providers_into_config(
         gw.get_config(),
         plugin_providers,
         prune_missing=prune_missing,
+        enable_signed_in=enable_signed_in,
     )
     gw.save_config(next_cfg)
     _sync_catalog(gw)
@@ -542,7 +544,7 @@ async def start_plugin_auth(pid: str, body: PluginAuthStartBody, request: Reques
     except PluginHostError as e:
         _raise_ph(e)
     if res.get("status") == "completed" and res.get("provider"):
-        _sync_plugin_providers(gw, ph, [res["provider"]])
+        _sync_plugin_providers(gw, ph, [res["provider"]], enable_signed_in=True)
         res["gateway_state"] = await _state_payload(gw)
     return res
 
@@ -555,7 +557,7 @@ async def poll_plugin_auth(login_id: str, request: Request):
     except PluginHostError as e:
         _raise_ph(e)
     if res.get("status") == "completed" and res.get("provider"):
-        _sync_plugin_providers(gw, ph, [res["provider"]])
+        _sync_plugin_providers(gw, ph, [res["provider"]], enable_signed_in=True)
         res["gateway_state"] = await _state_payload(gw)
     return res
 
@@ -572,7 +574,7 @@ async def submit_plugin_auth_code(login_id: str, body: PluginAuthCodeBody, reque
     except PluginHostError as e:
         _raise_ph(e)
     if res.get("status") == "completed" and res.get("provider"):
-        _sync_plugin_providers(gw, ph, [res["provider"]])
+        _sync_plugin_providers(gw, ph, [res["provider"]], enable_signed_in=True)
         res["gateway_state"] = await _state_payload(gw)
     return res
 
@@ -589,7 +591,7 @@ async def import_plugin_auth(pid: str, body: PluginAuthImportBody, request: Requ
     except PluginHostError as e:
         _raise_ph(e)
     if res.get("provider"):
-        _sync_plugin_providers(gw, ph, [res["provider"]])
+        _sync_plugin_providers(gw, ph, [res["provider"]], enable_signed_in=True)
     return {**res, "gateway_state": await _state_payload(gw)}
 
 

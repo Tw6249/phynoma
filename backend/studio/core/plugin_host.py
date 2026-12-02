@@ -249,6 +249,31 @@ def _parse_pkg_name(spec: str) -> str:
     return s[:at] if at > 0 else s
 
 
+def _auth_record_has_secret(rec: Any) -> bool:
+    """与 host.mjs summarizeAccount() 对齐：仅当凭证包含有效密钥/令牌/元数据时视作已登录。"""
+    if not isinstance(rec, dict):
+        return False
+    return bool(
+        rec.get("key")
+        or rec.get("access")
+        or rec.get("refresh")
+        or rec.get("token")
+        or rec.get("metadata")
+    )
+
+
+def _signed_in_ids_from_auth_file(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return []
+    if not isinstance(raw, dict):
+        return []
+    return [str(pid) for pid, rec in raw.items() if str(pid).strip() and _auth_record_has_secret(rec)]
+
+
 class PluginHostManager:
     def __init__(self, data_dir: Path, magpie_dir: Path | None = None):
         self.data_dir = Path(data_dir)
@@ -315,12 +340,36 @@ class PluginHostManager:
                         specs.append({"spec": f"{dep}@latest", "pkgName": dep})
             except Exception:
                 pass
+        signed_in_ids = _signed_in_ids_from_auth_file(self.magpie_dir / "plugin-auth.json")
         return {
             "found": bool(specs),
             "magpie_dir": str(self.magpie_dir),
             "plugins": specs,
-            "has_auth": (self.magpie_dir / "plugin-auth.json").is_file(),
+            "has_auth": bool(signed_in_ids),
+            "signed_in_providers": signed_in_ids,
         }
+
+    def signed_in_provider_ids(self) -> set[str]:
+        """快速读取本机 plugin-auth.json（无需启动 Node），返回真正持有有效凭证的插件 ID 集合。"""
+        return set(_signed_in_ids_from_auth_file(self.plugin_dir / "plugin-auth.json"))
+
+    def reconcile_config_auth(self, cfg: GatewayConfig) -> tuple[GatewayConfig, list[str]]:
+        """启动时快速对齐：将 GatewayConfig 中尚未登录的 plugin 供应商自动置为停用，
+        避免未授权的社区插件模型（如 Devin 95 个模型）污染活跃模型列表与侧边栏配额。"""
+        signed_in = self.signed_in_provider_ids()
+        next_cfg = cfg.model_copy(deep=True)
+        disabled: list[str] = []
+        for idx, p in enumerate(next_cfg.providers):
+            if not p.is_plugin() or not p.enabled:
+                continue
+            pid = p.plugin_id or p.id
+            if pid not in signed_in:
+                note = p.note or f"内置插件 {pid}"
+                if "未登录" not in note:
+                    note = f"{note}（未登录）"
+                next_cfg.providers[idx] = p.model_copy(update={"enabled": False, "note": note})
+                disabled.append(p.id)
+        return next_cfg, disabled
 
     def auth_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._token}"}
@@ -609,9 +658,11 @@ class PluginHostManager:
         plugin_providers: list[dict[str, Any]],
         *,
         prune_missing: bool = False,
+        enable_signed_in: bool = False,
     ) -> tuple[GatewayConfig, list[str]]:
         """将已加载插件供应商写入 GatewayConfig：
-        - 新插件直接追加为 source='plugin'
+        - 仅当插件已登录（account.signed_in=True）时启用为活跃模型源；未登录插件一律 enabled=False，
+          避免未授权插件的大量模型（如 Devin 95 个模型）污染模型选择器与侧边栏。
         - 若同名供应商原本是 magpie-bridge 或空壳 OAuth 占位，自动无损升级为原生插件供应商
         - 保留用户已配置的路由组、预算及非插件直连供应商
         """
@@ -638,8 +689,13 @@ class PluginHostManager:
                         except Exception:
                             pass
             account = raw.get("account") or {}
+            signed_in = bool(account.get("signed_in"))
             acct_label = str(account.get("label") or "")
-            note = f"内置插件 {raw.get('pkg_name') or pid}" + (f" ({acct_label})" if acct_label else "")
+            pkg_label = str(raw.get("pkg_name") or pid)
+            if signed_in:
+                note = f"内置插件 {pkg_label}" + (f" ({acct_label})" if acct_label else "")
+            else:
+                note = f"内置插件 {pkg_label}（未登录）"
 
             if pid in by_id:
                 existing = next_cfg.providers[by_id[pid]]
@@ -652,11 +708,20 @@ class PluginHostManager:
                 if can_upgrade:
                     merged_models = models or existing.models
                     merged_meta = {**existing.model_meta, **model_meta}
+                    if not signed_in:
+                        next_enabled = False
+                    else:
+                        was_unauth = (
+                            "未登录" in (existing.note or "")
+                            or existing.source == "magpie-bridge"
+                            or not existing.models
+                        )
+                        next_enabled = True if (enable_signed_in or existing.enabled or was_unauth) else False
                     next_cfg.providers[by_id[pid]] = ProviderConfig(
                         id=pid,
                         name=str(raw.get("name") or existing.name or pid),
                         preset=existing.preset,
-                        enabled=existing.enabled,
+                        enabled=next_enabled,
                         api_key="",
                         extra_keys=[],
                         base_api=proto,
@@ -680,7 +745,7 @@ class PluginHostManager:
                     ProviderConfig(
                         id=pid,
                         name=str(raw.get("name") or pid),
-                        enabled=True,
+                        enabled=signed_in,
                         base_api=proto,
                         models=models,
                         model_meta=model_meta,

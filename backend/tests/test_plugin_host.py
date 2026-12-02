@@ -494,3 +494,118 @@ def test_summarize_plugin_usage_magpie_formats():
     assert kiro_summary["windows"][0]["used"] == 12.5
     assert kiro_summary["windows"][0]["resetsAt"] == "2026-12-01T00:00:00.000Z"
     assert kiro_summary["windows"][1]["used"] == 25.0
+
+
+async def test_unauthenticated_plugins_stay_disabled_and_hidden_from_models_and_quotas(tmp_path):
+    """未登录的社区插件（例如同步 Magpie 插件时附带的 Devin 95 个模型）不得自动启用或污染模型列表/配额。"""
+    store = Store(tmp_path / "studio.db")
+    ph = PluginHostManager(tmp_path / "data", magpie_dir=tmp_path / "empty-magpie")
+    gw = StudioGateway(store, plugin_host=ph)
+    try:
+        base_cfg = GatewayConfig(
+            providers=[
+                ProviderConfig(
+                    id="deepseek",
+                    name="DeepSeek",
+                    enabled=True,
+                    base_api="chat",
+                    chat_url="https://api.deepseek.com/v1",
+                    api_key="sk-test",
+                    models=["deepseek-chat", "deepseek-reasoner"],
+                    source="manual",
+                )
+            ]
+        )
+        plugin_payload = [
+            {
+                "id": "devin",
+                "name": "Devin",
+                "pkg_name": "@magpie-community/opencode-devin-auth",
+                "protocol": "chat",
+                "models": [f"devin-model-{i}" for i in range(95)],
+                "account": {"signed_in": False, "label": "", "type": ""},
+            },
+            {
+                "id": "kiro",
+                "name": "Kiro",
+                "pkg_name": "@magpie-community/opencode-kiro-auth",
+                "protocol": "anthropic",
+                "models": ["claude-sonnet-4"],
+                "account": {"signed_in": True, "label": "alice@example.test", "type": "oauth"},
+            },
+        ]
+        cfg1, synced = ph.sync_providers_into_config(base_cfg, plugin_payload)
+        assert set(synced) == {"devin", "kiro"}
+        gw.save_config(cfg1)
+
+        devin_p = next(p for p in gw.get_config().providers if p.id == "devin")
+        kiro_p = next(p for p in gw.get_config().providers if p.id == "kiro")
+        assert devin_p.enabled is False and "未登录" in devin_p.note
+        assert kiro_p.enabled is True and "alice@example.test" in kiro_p.note
+
+        # 模型目录、健康计数、配额面板均不含未登录的 Devin
+        models = await gw.models()
+        assert not any(m["id"].startswith("devin/") for m in models)
+        assert any(m["id"] == "kiro/claude-sonnet-4" for m in models)
+        hello = await gw.hello()
+        assert hello is not None and hello["providers"] == 2
+        quotas = await gw.quotas()
+        q_ids = {q["provider"] for q in quotas["data"]}
+        assert "devin" not in q_ids and {"deepseek", "kiro"} <= q_ids
+
+        # 登录后自动启用，退出登录后自动停用
+        plugin_payload[0]["account"] = {"signed_in": True, "label": "devin@example.test", "type": "oauth"}
+        cfg2, _ = ph.sync_providers_into_config(gw.get_config(), plugin_payload)
+        assert next(p for p in cfg2.providers if p.id == "devin").enabled is True
+
+        plugin_payload[0]["account"] = {"signed_in": False, "label": "", "type": ""}
+        cfg3, _ = ph.sync_providers_into_config(cfg2, plugin_payload)
+        assert next(p for p in cfg3.providers if p.id == "devin").enabled is False
+    finally:
+        await gw.aclose()
+        await ph.aclose()
+
+
+def test_reconcile_config_auth_cleans_stale_unauthenticated_plugins_and_detects_empty_magpie_auth(tmp_path):
+    """从旧版升级启动时，自动停用 studio.db 中遗留的未登录 plugin 供应商，且空凭证不误判为 has_auth。"""
+    magpie_dir = tmp_path / "magpie"
+    magpie_dir.mkdir(parents=True)
+    (magpie_dir / "plugins.json").write_text(
+        json.dumps({"plugins": [{"spec": "@magpie-community/opencode-devin-auth@latest"}]}),
+        encoding="utf-8",
+    )
+    # 模拟 Magpie 里残留的空 OAuth 记录（无 access/refresh/key/token/metadata）
+    (magpie_dir / "plugin-auth.json").write_text(
+        json.dumps({"kiro": {"type": "oauth", "access": "", "refresh": "", "accountId": "old"}}),
+        encoding="utf-8",
+    )
+
+    data_dir = tmp_path / "data"
+    plugin_dir = data_dir / "plugins"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "plugin-auth.json").write_text(
+        json.dumps({"kiro": {"type": "oauth", "access": "", "refresh": ""}, "ok-plugin": {"type": "api", "key": "k-1"}}),
+        encoding="utf-8",
+    )
+
+    ph = PluginHostManager(data_dir, magpie_dir=magpie_dir)
+    info = ph.local_magpie_plugins_info()
+    assert info["found"] is True
+    assert info["has_auth"] is False
+    assert info["signed_in_providers"] == []
+
+    stale_cfg = GatewayConfig(
+        providers=[
+            ProviderConfig(id="deepseek", name="DeepSeek", enabled=True, chat_url="https://api.deepseek.com/v1", api_key="sk", models=["deepseek-chat"], source="magpie-local"),
+            ProviderConfig(id="devin", name="Devin", enabled=True, plugin_id="devin", source="plugin", models=["m1", "m2"]),
+            ProviderConfig(id="kiro", name="Kiro", enabled=True, plugin_id="kiro", source="plugin", models=["c1"]),
+            ProviderConfig(id="ok-plugin", name="OK Plugin", enabled=True, plugin_id="ok-plugin", source="plugin", models=["o1"]),
+        ]
+    )
+    reconciled, disabled = ph.reconcile_config_auth(stale_cfg)
+    assert set(disabled) == {"devin", "kiro"}
+    by_id = {p.id: p for p in reconciled.providers}
+    assert by_id["deepseek"].enabled is True
+    assert by_id["ok-plugin"].enabled is True
+    assert by_id["devin"].enabled is False and "未登录" in by_id["devin"].note
+    assert by_id["kiro"].enabled is False and "未登录" in by_id["kiro"].note

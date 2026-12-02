@@ -1749,12 +1749,20 @@ class StudioGateway:
         effort: str | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        tools: list[dict] | None = None,
+        tool_choice: str | None = None,
         extra: dict | None = None,
     ) -> AsyncIterator[tuple[str, Any]]:
+        eff_extra = dict(extra or {})
+        if tools:
+            eff_extra["tools"] = tools
+            if tool_choice:
+                eff_extra["tool_choice"] = tool_choice
         if self.mode == "external":
             async for ev in self._get_external().stream(
                 model, messages, session=session, effort=effort,
-                temperature=temperature, max_tokens=max_tokens, extra=extra,
+                temperature=temperature, max_tokens=max_tokens,
+                tools=eff_extra.get("tools"), tool_choice=eff_extra.get("tool_choice"),
             ):
                 yield ev
             return
@@ -1774,7 +1782,7 @@ class StudioGateway:
             })
             try:
                 async for kind, val in self._call_candidate_stream(
-                    cand, messages, session=session, effort=effort, temperature=temperature, max_tokens=max_tokens, extra=extra
+                    cand, messages, session=session, effort=effort, temperature=temperature, max_tokens=max_tokens, extra=eff_extra or None
                 ):
                     if kind in ("delta", "reasoning"):
                         emitted = True
@@ -1948,7 +1956,7 @@ class StudioGateway:
                 chunk = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
                          "choices": [{"index": 0, "delta": {"reasoning_content": val}, "finish_reason": None}]}
                 yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
-            elif kind == "done":
+            elif kind in ("done", "result"):
                 res: CallResult = val
                 if res.tool_calls:
                     tc_delta = [{"index": i, **tc} for i, tc in enumerate(res.tool_calls)]
@@ -2072,7 +2080,7 @@ class StudioGateway:
                             text_started = True
                             yield f"event: response.output_item.added\ndata: {json.dumps({'type': 'response.output_item.added', 'output_index': 0, 'item': {'id': msg_id, 'type': 'message', 'role': 'assistant', 'status': 'in_progress', 'content': []}}, ensure_ascii=False)}\n\n"
                         yield f"event: response.output_text.delta\ndata: {json.dumps({'type': 'response.output_text.delta', 'item_id': msg_id, 'output_index': 0, 'content_index': 0, 'delta': val}, ensure_ascii=False)}\n\n"
-                    elif kind == "done":
+                    elif kind in ("done", "result"):
                         res: CallResult = val
                         out_items: list[dict[str, Any]] = []
                         if res.content:

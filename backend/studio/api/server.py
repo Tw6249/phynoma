@@ -97,6 +97,9 @@ async def lifespan(app: FastAPI):
     listening_host = os.getenv("STUDIO_HOST", "127.0.0.1")
     plugin_host = PluginHostManager(DATA_DIR)
     gateway = StudioGateway(store, local_root=f"http://127.0.0.1:{port}", plugin_host=plugin_host)
+    reconciled_cfg, disabled_unauth = plugin_host.reconcile_config_auth(gateway.get_config())
+    if disabled_unauth:
+        gateway.save_config(reconciled_cfg)
     try:
         codex.write_studio_catalog(gateway._build_builtin_models())
     except Exception:

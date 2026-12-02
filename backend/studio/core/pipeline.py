@@ -486,7 +486,7 @@ async def _stream_step(ctx: RunContext, role: Role, messages: list[dict], rnd: i
                         buf.append(val)
                         if sum(map(len, buf)) >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
                             await flush()
-                    elif kind == "result":
+                    elif kind in ("result", "done"):
                         result = val
             finally:
                 if hasattr(stream, "aclose"):

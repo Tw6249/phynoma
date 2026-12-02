@@ -702,12 +702,19 @@ function inspectLocalMagpiePlugins() {
     seen.add(depName);
     specs.push({ spec: `${depName}@latest`, pkgName: depName });
   }
-  const hasAuth = fs.existsSync(path.join(MAGPIE_DIR, "plugin-auth.json"));
+  const mpAuth = readJsonSync(path.join(MAGPIE_DIR, "plugin-auth.json"), {});
+  const signedInProviders =
+    mpAuth && typeof mpAuth === "object" && !Array.isArray(mpAuth)
+      ? Object.entries(mpAuth)
+          .filter(([, rec]) => summarizeAccount(rec).signed_in)
+          .map(([pid]) => pid)
+      : [];
   return {
     found: specs.length > 0,
     magpie_dir: MAGPIE_DIR,
     plugins: specs,
-    has_auth: hasAuth,
+    has_auth: signedInProviders.length > 0,
+    signed_in_providers: signedInProviders,
   };
 }
 
@@ -757,12 +764,14 @@ async function syncFromLocalMagpie({ copyAuth = true } = {}) {
     if (mpAuth && typeof mpAuth === "object") {
       const cur = loadAuthStore();
       for (const [pid, rec] of Object.entries(mpAuth)) {
-        if (rec && typeof rec === "object") {
+        if (rec && typeof rec === "object" && summarizeAccount(rec).signed_in) {
           cur[pid] = rec;
           authCopied.push(pid);
         }
       }
-      await writeJsonAtomic(AUTH_JSON, cur);
+      if (authCopied.length > 0) {
+        await writeJsonAtomic(AUTH_JSON, cur);
+      }
     }
   }
 

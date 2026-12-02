@@ -631,3 +631,59 @@ def test_gateway_rest_crud_import_export_and_v1_auth(api_client):
     )
     assert c_res.status_code == 200, c_res.text
     assert c_res.json()["choices"][0]["message"]["content"] == "proxied-ok"
+
+
+@pytest.mark.asyncio
+async def test_studio_gateway_stream_accepts_tools_and_runs_pipeline(tmp_path):
+    """回归测试：StudioGateway.stream() 必须兼容 pipeline._stream_step 传入的 tools / tool_choice 并交付结果。"""
+    from studio.api.runs import RunManager
+    from studio.core.contracts import Lineup, RoleConfig, RunConfig
+
+    seen_tools: list[list[dict]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        seen_tools.append(body.get("tools") or [])
+        sse = (
+            'data: {"choices":[{"delta":{"content":"内置网关工具流式正常"},"finish_reason":null}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":8}}\n\n'
+            'data: [DONE]\n\n'
+        )
+        return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+    store = Store(tmp_path / "studio.db")
+    gw = StudioGateway(store, transport=httpx.MockTransport(handler))
+    gw.save_config(
+        GatewayConfig(
+            mode="builtin",
+            providers=[
+                ProviderConfig(
+                    id="demo",
+                    name="Demo",
+                    enabled=True,
+                    api_key="sk-demo",
+                    base_api="chat",
+                    chat_url="https://api.demo.test/v1",
+                    models=["m1"],
+                )
+            ],
+        )
+    )
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "a.txt").write_text("hi\n", encoding="utf-8")
+
+    mgr = RunManager(store, gw, tmp_path / "snaps")  # type: ignore[arg-type]
+    conv = store.create_conversation("stream-tools-test", str(proj.resolve()))
+    cfg = RunConfig(
+        mode="direct",
+        engine="builtin",
+        lineup=Lineup(direct=RoleConfig(model="demo/m1")),
+    )
+    run = mgr.start(conv["id"], "打个招呼", cfg)
+    _ = [e async for e in mgr.stream(run["id"], 0) if e is not None]
+    final = store.get_run(run["id"])
+    assert final["status"] == "completed", final.get("error")
+    assert "内置网关工具流式正常" in (final["final_output"] or "")
+    assert len(seen_tools) == 1 and len(seen_tools[0]) > 0
+    await gw.aclose()

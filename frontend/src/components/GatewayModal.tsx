@@ -250,11 +250,13 @@ export function GatewayModal({
   const directProviders = state?.config.providers.filter((p) => p.source !== "plugin" && !p.plugin_id) ?? [];
   const enabledDirectCount = directProviders.filter((p) => p.enabled).length;
   const pluginProvidersCount =
-    pluginsState?.providers.length ??
     state?.config.providers.filter((p) => (p.source === "plugin" || Boolean(p.plugin_id)) && p.enabled).length ??
+    pluginsState?.providers.filter((p) => p.account?.signed_in).length ??
     0;
   const totalSourcesCount = enabledDirectCount + pluginProvidersCount;
-  const hasUnsyncedLocalPlugins = Boolean(pluginsState?.local_magpie?.found && pluginProvidersCount === 0);
+  const hasUnsyncedLocalPlugins = Boolean(
+    pluginsState?.local_magpie?.found && pluginsState.local_magpie.has_auth && pluginProvidersCount === 0,
+  );
 
   const enabledExtCount = ext.extensions.filter((e) => e.enabled).length;
   const showRemote = ext.hasSettingsTab("remote");
@@ -1340,7 +1342,7 @@ function ImportExportTab({
   const [importGroups, setImportGroups] = useState(true);
   const [importBudget, setImportBudget] = useState(true);
   const [strategy, setStrategy] = useState<"merge" | "replace">("merge");
-  const [syncPlugins, setSyncPlugins] = useState(true);
+  const [syncPlugins, setSyncPlugins] = useState(false);
   const [bridgeOauth, setBridgeOauth] = useState(false);
   const [importing, setImporting] = useState(false);
   const [lastSummary, setLastSummary] = useState<GatewayImportSummary | null>(null);
@@ -1356,6 +1358,7 @@ function ImportExportTab({
     try {
       const info = await api.detectLocalMagpie();
       setLocalInfo(info);
+      setSyncPlugins(Boolean(info.local_plugins?.found && info.local_plugins.has_auth));
       if (info.found && info.preview && !filePreview) {
         setSelectedIds(new Set(info.preview.providers.filter((p) => p.selected_default).map((p) => p.id)));
       }
@@ -1702,11 +1705,11 @@ function ImportExportTab({
                   className="mt-0.5"
                 />
                 <span>
-                  <strong>原生迁移本机 Magpie 插件与登录态到内置插件宿主（推荐，完全脱离 Magpie 独立运行）</strong>
+                  <strong>原生迁移本机 Magpie 插件与已登录账号到内置插件宿主（可选）</strong>
                   {hasLocalPlugins && (
                     <span className="mt-0.5 block text-subtle">
-                      将自动离线同步 {localPluginsList.map((p) => p.pkgName.split("/").pop()).join("、")}
-                      {localInfo?.local_plugins?.has_auth ? " 及已保存登录凭证" : ""}，导入完成后即可直接关闭 Magpie。
+                      检测到 {localPluginsList.map((p) => p.pkgName.split("/").pop()).join("、")}
+                      {localInfo?.local_plugins?.has_auth ? "（含有效登录凭证）" : "（当前均未登录，默认不勾选）"}；仅已登录插件会自动启用，未登录插件不会出现在模型列表中。
                     </span>
                   )}
                 </span>

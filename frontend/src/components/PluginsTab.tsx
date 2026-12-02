@@ -206,6 +206,7 @@ export function PluginsTab({
   const localPlugins = localMagpie?.plugins ?? [];
   const pendingLocalCount = localPlugins.filter((item) => !installedPkgs.has(item.pkgName)).length;
   const providers = pluginsState?.providers ?? [];
+  const signedInCount = providers.filter((p) => p.account?.signed_in).length;
   const otherPlugins = (pluginsState?.plugins ?? []).filter(
     (pl) => !pl.enabled || Boolean(pl.error) || pl.providers.length === 0,
   );
@@ -230,7 +231,9 @@ export function PluginsTab({
               {pluginsState?.running ? "插件宿主运行中" : nodeReady ? "插件宿主按需启动" : "缺少 Node.js"}
             </span>
             {providers.length > 0 && (
-              <span className="text-subtle">· {providers.length} 个已启用</span>
+              <span className="text-subtle">
+                · {signedInCount > 0 ? `${signedInCount} 个已登录` : "均未登录"}（共 {providers.length} 个插件）
+              </span>
             )}
           </span>
         </div>
