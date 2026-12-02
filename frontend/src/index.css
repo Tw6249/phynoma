@@ -652,3 +652,24 @@ kbd.kbd {
     animation: none !important;
   }
 }
+
+/* ---------- 远程访问移动端自适应（LAN / Tailscale 手机浏览器） ---------- */
+@media (max-width: 767px) {
+  .sidebar-mobile-backdrop {
+    display: block;
+  }
+  .studio-sidebar-wrap {
+    position: fixed;
+    inset-block: 0;
+    left: 0;
+    z-index: 40;
+    max-width: 86vw;
+    box-shadow: var(--shadow-pop);
+  }
+  .studio-sidebar-resizer {
+    display: none;
+  }
+  .studio-main-header {
+    padding-left: 0.5rem;
+  }
+}

@@ -39,6 +39,57 @@ export function TerminalPanel({ visible }: { visible: boolean }) {
 
   useEffect(() => () => Object.values(sources.current).forEach((stop) => stop()), []);
 
+  const attachExisting = (id: string, command: string) => {
+    const key = `script-${id}`;
+    setEntries((es) => (es.some((e) => e.key === key) ? es : [...es, {
+      key, source: "user", command, output: "", exitCode: undefined, running: true, ts: Date.now() / 1000, termId: id,
+    }]));
+    let stopStream: (() => void) | null = null;
+    stopStream = subscribeEventStream(
+      `/api/terminal/${id}/events`,
+      ["output", "exit"],
+      (type, rawData) => {
+        if (type === "output") {
+          try {
+            const d = JSON.parse(rawData);
+            patch(key, (e) => ({ output: e.output + stripAnsi(d.text ?? "") }));
+          } catch {
+            /* ignore */
+          }
+        } else if (type === "exit") {
+          let code: number | null = null;
+          let killed = false;
+          let ms: number | null = null;
+          try {
+            const d = JSON.parse(rawData);
+            code = d.code ?? null;
+            killed = !!d.killed;
+            ms = typeof d.ms === "number" ? d.ms : null;
+          } catch {
+            /* ignore */
+          }
+          const took = ms != null ? ` · ${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s` : "";
+          patch(key, { exitCode: code, running: false, note: killed ? `已终止（退出码 ${code ?? "?"}）` : `退出码 ${code ?? "?"}${took}` });
+          stopStream?.();
+          delete sources.current[key];
+        }
+      },
+      () => {
+        stopStream?.();
+        delete sources.current[key];
+        patch(key, (e) => (e.running ? { running: false, note: "连接中断" } : {}));
+      },
+    );
+    sources.current[key] = stopStream;
+  };
+
+  useEffect(() => {
+    const trig = wb.externalTerminalTrigger;
+    if (!trig) return;
+    attachExisting(trig.id, trig.command);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wb.externalTerminalTrigger?.nonce]);
+
   const patch = (key: string, p: Partial<Entry> | ((e: Entry) => Partial<Entry>)) =>
     setEntries((es) => es.map((e) => (e.key === key ? { ...e, ...(typeof p === "function" ? p(e) : p) } : e)));
 

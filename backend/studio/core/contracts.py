@@ -72,6 +72,7 @@ class ResearchVerdict(BaseModel):
 KnownRole = Literal["explorer", "planner", "critic", "converger", "executor", "verifier", "direct", "subagent"]
 Role = str
 Permission = Literal["read_only", "workspace", "full"]
+EngineKind = Literal["builtin", "codex", "claude", "acp"]
 
 
 class RoleConfig(BaseModel):
@@ -125,7 +126,8 @@ class RunConfig(BaseModel):
     verify: bool = False
     tools: list[Literal["web_search", "workspace"]] = []   # "workspace" 已废弃：会话绑定工作区即提供文件工具
     permission: Permission = "workspace"
-    engine: Literal["builtin", "codex"] = "builtin"        # 动手的角色（智能体 / 执行者）用谁：内置循环或 Codex CLI
+    engine: EngineKind = "builtin"                         # 动手的角色用谁：内置循环 / Codex CLI / Claude Code CLI / ACP 代理
+    engine_id: str | None = None                           # 当 engine="acp" 时指定具体的本地 ACP 代理 id
     max_tool_rounds: int = Field(default=50, ge=1, le=200)
     budget_usd: float = Field(default=1.0, gt=0)
     history_turns: int = Field(default=3, ge=0, le=10)

@@ -1,14 +1,22 @@
-/** 行级 Myers 差异，输出带上下文折叠的统一视图 */
+/** 行级 Myers 差异，输出统一视图与双栏并排（Split）视图，支持忽略空白与上下文折叠 */
 
 export type DiffLine =
   | { kind: "ctx" | "add" | "del"; text: string; oldNo: number | null; newNo: number | null }
   | { kind: "gap"; hidden: number };
 
-type Op = { kind: "ctx" | "add" | "del"; text: string };
+export type SplitDiffRow =
+  | { kind: "gap"; hidden: number }
+  | {
+      kind: "row";
+      left: { kind: "ctx" | "del" | "empty"; no: number | null; text: string };
+      right: { kind: "ctx" | "add" | "empty"; no: number | null; text: string };
+    };
 
-function myers(a: string[], b: string[]): Op[] {
-  const n = a.length;
-  const m = b.length;
+type Op = { kind: "ctx" | "add" | "del"; oldIdx?: number; newIdx?: number };
+
+function myers(aKey: string[], bKey: string[]): Op[] {
+  const n = aKey.length;
+  const m = bKey.length;
   const max = n + m;
   const off = max;
   const v = new Int32Array(2 * max + 2);
@@ -18,7 +26,7 @@ function myers(a: string[], b: string[]): Op[] {
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
       let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) {
+      while (x < n && y < m && aKey[x] === bKey[y]) {
         x++;
         y++;
       }
@@ -26,7 +34,6 @@ function myers(a: string[], b: string[]): Op[] {
       if (x >= n && y >= m) break outer;
     }
   }
-  // 回溯
   const ops: Op[] = [];
   let x = n;
   let y = m;
@@ -37,13 +44,13 @@ function myers(a: string[], b: string[]): Op[] {
     const prevX = vv[off + prevK];
     const prevY = prevX - prevK;
     while (x > prevX && y > prevY) {
-      ops.push({ kind: "ctx", text: a[x - 1] });
+      ops.push({ kind: "ctx", oldIdx: x - 1, newIdx: y - 1 });
       x--;
       y--;
     }
     if (d > 0) {
-      if (x === prevX) ops.push({ kind: "add", text: b[y - 1] });
-      else ops.push({ kind: "del", text: a[x - 1] });
+      if (x === prevX) ops.push({ kind: "add", newIdx: y - 1 });
+      else ops.push({ kind: "del", oldIdx: x - 1 });
     }
     x = prevX;
     y = prevY;
@@ -58,29 +65,44 @@ function lines(s: string | null | undefined): string[] {
   return out;
 }
 
-const MAX_CELLS = 4_000_000; // 两边都很大时退化为整体替换，避免卡死
+const MAX_CELLS = 4_000_000;
 
-export function unifiedDiff(before: string | null | undefined, after: string | null | undefined, context = 3): DiffLine[] {
+export function unifiedDiff(
+  before: string | null | undefined,
+  after: string | null | undefined,
+  context = 3,
+  ignoreWhitespace = false,
+): DiffLine[] {
   const a = lines(before);
   const b = lines(after);
+  const norm = (s: string) => (ignoreWhitespace ? s.trim().replace(/\s+/g, " ") : s);
+  const aKey = ignoreWhitespace ? a.map(norm) : a;
+  const bKey = ignoreWhitespace ? b.map(norm) : b;
+
   let ops: Op[];
   if ((a.length + 1) * (b.length + 1) > MAX_CELLS && a.length > 2000 && b.length > 2000) {
-    ops = [...a.map((t) => ({ kind: "del" as const, text: t })), ...b.map((t) => ({ kind: "add" as const, text: t }))];
+    ops = [
+      ...a.map((_, oldIdx) => ({ kind: "del" as const, oldIdx })),
+      ...b.map((_, newIdx) => ({ kind: "add" as const, newIdx })),
+    ];
   } else {
-    ops = myers(a, b);
+    ops = myers(aKey, bKey);
   }
   const full: DiffLine[] = [];
-  let o = 1;
-  let nn = 1;
   for (const op of ops) {
-    if (op.kind === "ctx") full.push({ kind: "ctx", text: op.text, oldNo: o++, newNo: nn++ });
-    else if (op.kind === "del") full.push({ kind: "del", text: op.text, oldNo: o++, newNo: null });
-    else full.push({ kind: "add", text: op.text, oldNo: null, newNo: nn++ });
+    if (op.kind === "ctx") {
+      full.push({ kind: "ctx", text: b[op.newIdx!], oldNo: op.oldIdx! + 1, newNo: op.newIdx! + 1 });
+    } else if (op.kind === "del") {
+      full.push({ kind: "del", text: a[op.oldIdx!], oldNo: op.oldIdx! + 1, newNo: null });
+    } else {
+      full.push({ kind: "add", text: b[op.newIdx!], oldNo: null, newNo: op.newIdx! + 1 });
+    }
   }
-  // 折叠离改动较远的上下文
   const keep = new Array(full.length).fill(false);
   full.forEach((l, i) => {
-    if (l.kind !== "ctx") for (let j = Math.max(0, i - context); j <= Math.min(full.length - 1, i + context); j++) keep[j] = true;
+    if (l.kind !== "ctx") {
+      for (let j = Math.max(0, i - context); j <= Math.min(full.length - 1, i + context); j++) keep[j] = true;
+    }
   });
   const out: DiffLine[] = [];
   let hidden = 0;
@@ -93,6 +115,50 @@ export function unifiedDiff(before: string | null | undefined, after: string | n
   });
   if (hidden) out.push({ kind: "gap", hidden });
   return out;
+}
+
+export function toSplitRows(diffLines: DiffLine[]): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let i = 0;
+  while (i < diffLines.length) {
+    const cur = diffLines[i];
+    if (cur.kind === "gap") {
+      rows.push({ kind: "gap", hidden: cur.hidden });
+      i++;
+      continue;
+    }
+    if (cur.kind === "ctx") {
+      rows.push({
+        kind: "row",
+        left: { kind: "ctx", no: cur.oldNo, text: cur.text },
+        right: { kind: "ctx", no: cur.newNo, text: cur.text },
+      });
+      i++;
+      continue;
+    }
+    type CodeDiffLine = Exclude<DiffLine, { kind: "gap" }>;
+    const dels: CodeDiffLine[] = [];
+    const adds: CodeDiffLine[] = [];
+    while (i < diffLines.length && diffLines[i].kind === "del") {
+      dels.push(diffLines[i] as CodeDiffLine);
+      i++;
+    }
+    while (i < diffLines.length && diffLines[i].kind === "add") {
+      adds.push(diffLines[i] as CodeDiffLine);
+      i++;
+    }
+    const n = Math.max(dels.length, adds.length);
+    for (let k = 0; k < n; k++) {
+      const d = dels[k];
+      const a = adds[k];
+      rows.push({
+        kind: "row",
+        left: d ? { kind: "del", no: d.oldNo ?? null, text: d.text } : { kind: "empty", no: null, text: "" },
+        right: a ? { kind: "add", no: a.newNo ?? null, text: a.text } : { kind: "empty", no: null, text: "" },
+      });
+    }
+  }
+  return rows;
 }
 
 export function countChanges(d: DiffLine[]): { additions: number; deletions: number } {

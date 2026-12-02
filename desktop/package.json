@@ -1,7 +1,7 @@
 {
   "name": "phynoma-desktop",
   "productName": "Phynoma",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Phynoma native desktop shell for Windows, macOS, and Linux",
   "homepage": "https://github.com/Tw6249/phynoma",
@@ -22,7 +22,13 @@
   "build": {
     "appId": "dev.phynoma.studio",
     "productName": "Phynoma",
-    "publish": null,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Tw6249",
+        "repo": "phynoma"
+      }
+    ],
     "artifactName": "Phynoma-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist"
@@ -31,6 +37,7 @@
       "main.cjs",
       "preload.cjs",
       "start.cjs",
+      "updater.cjs",
       "icon.png",
       "icon.ico",
       "icon.icns",
@@ -76,6 +83,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "runAfterFinish": true,
       "artifactName": "Phynoma-${version}-win-${arch}-setup.${ext}"
     },
     "portable": {

@@ -1,5 +1,8 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Check, Compass, Copy, FlaskConical, GitBranch, GitFork, MessageSquareText, Play, RotateCcw } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle, ArrowRightLeft, Check, Compass, Copy, FlaskConical, GitBranch, GitFork,
+  MessageSquareQuote, MessageSquareText, Play, RotateCcw, Target,
+} from "lucide-react";
 import type { ModeSpec, RunConfig, RunEvent, RunRow, RunStatus } from "../lib/types";
 import { useRunStream } from "../hooks/useRunStream";
 import { fmtCost, fmtDuration, fmtStamp, fmtTokens } from "../lib/format";
@@ -186,7 +189,50 @@ function RunTurnImpl({ run, initialEvents, modeSpec, onStatus, onRewind, onFork,
           </div>
         )}
 
-        {built.answer.trim() && <Markdown text={built.answer} streaming={built.answerStreaming} />}
+        {state.engineHandoff && (
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-accent/25 bg-accent/[0.06] px-2.5 py-1 text-[11.5px] text-muted">
+            <ArrowRightLeft size={12} className="shrink-0 text-accent" />
+            <span>
+              已自动完成跨引擎便携上下文交接：<code className="font-mono text-fg">{state.engineHandoff.fromEngine}</code> →{" "}
+              <code className="font-mono text-fg">{state.engineHandoff.toEngine}</code>（带入 {state.engineHandoff.turns} 轮摘要）
+            </span>
+          </div>
+        )}
+
+        {state.goalProgress.length > 0 && (
+          <div className="space-y-1 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.05] px-3 py-2 text-[12px]">
+            <div className="flex items-center gap-1.5 font-medium text-indigo-700 dark:text-indigo-300">
+              <Target size={13} className="shrink-0" />
+              <span>持续目标（/goal）：{state.goalProgress[state.goalProgress.length - 1].goal}</span>
+            </div>
+            <div className="space-y-0.5 text-[11.5px] text-muted">
+              {state.goalProgress.slice(-4).map((g, idx) => (
+                <div key={`${g.iteration}-${idx}`} className="flex items-center gap-1.5">
+                  <span className="font-mono text-subtle">#{g.iteration}/{g.maxIterations}</span>
+                  <span>
+                    {g.status === "met" ? "已达成" : g.status === "continuing" ? "未达成，继续推进" : g.status === "max_reached" ? "达到最大轮次" : "执行中"}
+                  </span>
+                  {g.reason && <span className="truncate text-subtle">— {g.reason}</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {built.answer.trim() && (
+          <CitableMarkdown
+            text={built.answer}
+            streaming={built.answerStreaming}
+            onCite={(snippet) => {
+              wb.addContextChip({
+                kind: "quote",
+                label: `引用「${snippet.slice(0, 18)}${snippet.length > 18 ? "…" : ""}」`,
+                content: `> ${snippet.replace(/\n/g, "\n> ")}`,
+              });
+              wb.toast("已将选中文本引用到输入框");
+            }}
+          />
+        )}
 
         {discuss && isLast && state.status === "completed" && onTransition && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line/80 bg-soft/45 px-3 py-2 text-[12.5px]">
@@ -454,8 +500,9 @@ function TurnFooter({
   isGitWorkspace?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  const engineTag = engine === "codex" ? "Codex · " : engine === "claude" ? "Claude Code · " : engine === "acp" ? "ACP · " : "";
   const bits = [
-    model && `${collab ? "执行：" : ""}${engine === "codex" ? "Codex · " : ""}${model}`,
+    model && `${collab ? "执行：" : ""}${engineTag}${model}`,
     cost != null && `${fmtCost(cost)}${costUnknown ? "+" : ""}`,
     tokens != null && `${fmtTokens(tokens)} tokens`,
     ms != null && fmtDuration(ms),
@@ -504,6 +551,77 @@ function TurnFooter({
       <span className="truncate tabular-nums" title={costUnknown ? "部分模型价格未知，成本可能偏低" : undefined}>
         {bits.join(" · ")}
       </span>
+    </div>
+  );
+}
+
+/** 支持选中任意助手回复片段后浮现「引用到输入框」按钮（借鉴 T3 Code Cite in composer） */
+function CitableMarkdown({
+  text,
+  streaming,
+  onCite,
+}: {
+  text: string;
+  streaming?: boolean;
+  onCite: (snippet: string) => void;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [sel, setSel] = useState<{ text: string; top: number; left: number } | null>(null);
+
+  const checkSelection = useCallback(() => {
+    const root = boxRef.current;
+    const s = window.getSelection();
+    if (!root || !s || s.isCollapsed || s.rangeCount === 0) {
+      setSel(null);
+      return;
+    }
+    const str = s.toString().trim();
+    if (str.length < 3 || str.length > 4000) {
+      setSel(null);
+      return;
+    }
+    const range = s.getRangeAt(0);
+    if (!root.contains(range.commonAncestorContainer)) {
+      setSel(null);
+      return;
+    }
+    const r = range.getBoundingClientRect();
+    const pr = root.getBoundingClientRect();
+    setSel({
+      text: str,
+      top: Math.max(0, r.top - pr.top - 34),
+      left: Math.min(Math.max(0, r.left - pr.left), Math.max(0, pr.width - 130)),
+    });
+  }, []);
+
+  useEffect(() => {
+    const onClear = () => {
+      const s = window.getSelection();
+      if (!s || s.isCollapsed) setSel(null);
+    };
+    document.addEventListener("selectionchange", onClear);
+    return () => document.removeEventListener("selectionchange", onClear);
+  }, []);
+
+  return (
+    <div ref={boxRef} className="relative" onMouseUp={checkSelection}>
+      {sel && (
+        <button
+          type="button"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            onCite(sel.text);
+            setSel(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+          style={{ top: sel.top, left: sel.left }}
+          className="absolute z-30 inline-flex items-center gap-1 rounded-full border border-hairline-strong bg-panel px-2.5 py-1 text-[11.5px] font-medium text-fg shadow-pop transition-transform hover:bg-hover active:scale-95"
+        >
+          <MessageSquareQuote size={12} className="text-accent" />
+          引用到输入框
+        </button>
+      )}
+      <Markdown text={text} streaming={streaming} />
     </div>
   );
 }

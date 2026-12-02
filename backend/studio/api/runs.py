@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 import time
 import uuid
@@ -11,6 +12,7 @@ from typing import Any, AsyncIterator
 
 from ..core import pipeline, roles
 from ..core.contracts import ExecutionSpec, ExperimentPlan, RunConfig, Verdict
+from ..core.engines.registry import load_engine_settings
 from ..core.gateway import MagpieGateway
 from ..core.policy import CommandPolicy, DEFAULT_ALLOW_PREFIXES
 from ..core.tools import ToolBox
@@ -154,6 +156,9 @@ class RunManager:
     # ---------- 工具审批 ----------
 
     async def request_approval(self, rid: str, data: dict) -> str:
+        run_row = self.store.get_run(rid)
+        if run_row:
+            self._wake_if_snoozed(run_row["conversation_id"])
         aid = f"ap-{uuid.uuid4().hex[:10]}"
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self.approvals[aid] = (rid, fut)
@@ -189,6 +194,9 @@ class RunManager:
     # ---------- 主动澄清提问 & 运行中纠偏 ----------
 
     async def request_question(self, rid: str, data: dict) -> str:
+        run_row = self.store.get_run(rid)
+        if run_row:
+            self._wake_if_snoozed(run_row["conversation_id"])
         qid = f"q-{uuid.uuid4().hex[:10]}"
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self.questions[qid] = (rid, fut)
@@ -261,6 +269,98 @@ class RunManager:
         t = self.tasks.get(rid)
         return bool(t and not t.done())
 
+    def active_run_of(self, cid: str) -> str | None:
+        for rid in list(self.tasks.keys()):
+            if not self.active(rid):
+                continue
+            r = self.store.get_run(rid)
+            if r and r.get("conversation_id") == cid:
+                return rid
+        return None
+
+    def has_active_run_in_workspace(self, root: Path) -> bool:
+        """检查给定工作区目录上是否有正在执行的运行（Shared Checkout Guard，防止运行中切换分支）。"""
+        try:
+            target = root.resolve()
+        except OSError:
+            target = root
+        for rid in list(self.tasks.keys()):
+            if not self.active(rid):
+                continue
+            ws = self.workspace_of(rid)
+            if ws is not None and ws.root == target:
+                return True
+        return False
+
+    def _wake_if_snoozed(self, cid: str) -> None:
+        conv = self.store.get_conversation(cid)
+        if conv and conv.get("lifecycle_state") == "snoozed":
+            self.store.set_conversation_lifecycle(cid, "active")
+
+    def _format_referenced_threads(self, message: str, current_cid: str) -> str:
+        """解析消息中引用的 `@thread:<id>`（支持跨线程按需带入摘要上下文）。"""
+        refs = list(dict.fromkeys(re.findall(r"@thread:([a-zA-Z0-9_-]{6,32})", message)))[:4]
+        if not refs:
+            return ""
+        blocks: list[str] = []
+        for ref_id in refs:
+            if ref_id == current_cid:
+                continue
+            c = self.store.get_conversation(ref_id)
+            if not c:
+                continue
+            runs = [r for r in self.store.runs_of(ref_id) if r.get("status") == "completed"][-3:]
+            lines = [f"### 引用会话：{c['title']}（ID: {ref_id}）"]
+            for r in runs:
+                u = (r.get("message") or "").strip()[:400]
+                a = (r.get("final_output") or "").strip()[:1200]
+                lines.append(f"- **提问**：{u}\n- **结论**：{a}")
+                if r.get("summary"):
+                    lines.append(f"- **操作记录**：{r['summary'][:500]}")
+            blocks.append("\n".join(lines))
+        if not blocks:
+            return ""
+        return "\n\n## 用户引用的其他会话上下文\n\n" + "\n\n".join(blocks)
+
+    def _side_chat_parent_context(self, conv: dict | None) -> str:
+        """如果当前是侧边提问（Side Chat），把父线程最近几轮浓缩为只读参考背景。"""
+        if not conv or not conv.get("side_parent_id"):
+            return ""
+        parent_id = str(conv["side_parent_id"])
+        parent = self.store.get_conversation(parent_id)
+        if not parent:
+            return ""
+        runs = [r for r in self.store.runs_of(parent_id) if r.get("status") == "completed"][-4:]
+        if not runs:
+            return ""
+        parts = [f"## 主线程参考上下文（侧边提问，标题：{parent['title']}）"]
+        for i, r in enumerate(runs, 1):
+            u = (r.get("message") or "").strip()[:500]
+            a = (r.get("final_output") or "").strip()[:1500]
+            parts.append(f"### 主线程第 {i} 轮\n**用户**：{u}\n**回答**：{a}")
+            if r.get("summary"):
+                parts.append(f"**操作**：{r['summary'][:500]}")
+        return "\n\n".join(parts) + "\n\n"
+
+    def drain_next_queued(self, cid: str) -> dict | None:
+        """若当前会话已空闲且存在排队消息，自动出队启动下一轮。"""
+        if self.active_run_of(cid):
+            return None
+        conv = self.store.get_conversation(cid)
+        if not conv or conv.get("lifecycle_state") == "archived":
+            return None
+        item = self.store.pop_next_queued(cid)
+        if not item:
+            return None
+        cfg = RunConfig.model_validate(item["config"])
+        return self.start(
+            cid,
+            item["message"],
+            cfg,
+            item.get("attachments") or [],
+            images=item.get("images") or [],
+        )
+
     async def stream(self, rid: str, after: int = 0) -> AsyncIterator[dict | None]:
         """产出事件；None 表示心跳。实时事件直接经内存队列零轮询推送，历史事件一次性从库里补齐。"""
         last = after
@@ -321,6 +421,13 @@ class RunManager:
     def start(self, conversation_id: str, message: str, config: RunConfig,
               attachments: list[str] | None = None, images: list[dict] | None = None) -> dict:
         self.modes.require(config.mode)
+        conv = self.store.get_conversation(conversation_id)
+        if conv:
+            state = conv.get("lifecycle_state") or "active"
+            if state == "archived":
+                raise ValueError("该会话已归档，请先取消归档后再发送消息")
+            if state in ("settled", "snoozed"):
+                self.store.set_conversation_lifecycle(conversation_id, "active")
         run = self.store.create_run(conversation_id, message, config.model_dump(), attachments)
         if images:
             self.run_images[run["id"]] = images
@@ -492,6 +599,7 @@ class RunManager:
             return out
 
         # 用户 @ 引用的文件：内容附在任务后面（每次阶段开始时重新读取，拿到的是最新内容）
+        conv_init = self.store.get_conversation(run["conversation_id"])
         task = run["message"]
         if ws and run.get("attachments"):
             files = []
@@ -501,17 +609,39 @@ class RunManager:
                 except (OSError, UnicodeError, PathError):
                     files.append((rel, None))
             task += roles.attachments_block(files)
+        task += self._format_referenced_threads(run["message"], run["conversation_id"])
+        if conv_init and conv_init.get("side_parent_id"):
+            task = self._side_chat_parent_context(conv_init) + task
 
         if ws and caps.load_instructions:
             ctx.instructions = roles.load_instructions(ws.root)
-        if cfg.engine == "codex" and caps.resumes_codex_thread and phase == "start":
-            ctx.codex_thread = self.store.last_codex_thread(rid)    # 续接同一会话里上一次的 Codex 会话
+        ctx.engine_settings = load_engine_settings(self.store)
+        if conv_init and conv_init.get("goal_status") == "active" and conv_init.get("goal_text"):
+            ctx.goal_criteria = str(conv_init["goal_text"])
+
+        cur_engine_key = pipeline._engine_key(cfg)
+        if phase == "start":
+            prev_eng = self.store.last_engine_state(rid)
+            if prev_eng:
+                ctx.previous_engine = prev_eng.get("engine")
+                if caps.resumes_codex_thread and prev_eng.get("engine") == cur_engine_key:
+                    if cfg.engine == "codex":
+                        ctx.codex_thread = prev_eng.get("codex_thread")
+                    elif cfg.engine == "claude":
+                        ctx.claude_session = prev_eng.get("claude_session")
+                    elif cfg.engine == "acp":
+                        ctx.acp_session = prev_eng.get("acp_session")
+                elif cfg.engine == "codex" and caps.resumes_codex_thread and prev_eng.get("codex_thread") and not prev_eng.get("engine"):
+                    ctx.codex_thread = prev_eng.get("codex_thread")
         elif run.get("engine_state"):
-            ctx.codex_thread = (run["engine_state"] or {}).get("codex_thread")
+            es = run["engine_state"] or {}
+            ctx.codex_thread = es.get("codex_thread")
+            ctx.claude_session = es.get("claude_session")
+            ctx.acp_session = es.get("acp_session")
         plain_persist = persist
 
         async def finish(**extra) -> None:
-            """阶段结束：合并整库快照里发现的改动（命令或 Codex 造成的），记录操作摘要，再落库。"""
+            """阶段结束：合并整库快照里发现的改动（命令或外部引擎造成的），记录操作摘要，再落库。"""
             adopted: list[str] = []
             if toolbox.tracker:
                 try:
@@ -524,8 +654,15 @@ class RunManager:
             summary = roles.action_summary(self.store.events(rid), changes)
             if summary:
                 extra["summary"] = summary
+            eng_state: dict[str, Any] = {}
             if ctx.codex_thread:
-                extra["engine_state"] = {"codex_thread": ctx.codex_thread}
+                eng_state["codex_thread"] = ctx.codex_thread
+            if ctx.claude_session:
+                eng_state["claude_session"] = ctx.claude_session
+            if ctx.acp_session:
+                eng_state["acp_session"] = ctx.acp_session
+            if eng_state:
+                extra["engine_state"] = eng_state
             plain_persist(**extra)
 
         try:
@@ -600,21 +737,29 @@ class RunManager:
             output = outcome.output
             if outcome.checkpoint:
                 self.store.update_run(rid, mode_state=outcome.checkpoint)
+            if ctx.goal_met and ctx.goal_criteria:
+                self.store.set_conversation_goal(run["conversation_id"], ctx.goal_criteria, "completed")
             await finish(status="completed", final_output=output)
             self.store.touch_conversation(run["conversation_id"])
+            completed_ok = True
             await self.emit(rid, "done", {"status": "completed", "final_output": output, **totals()})
         except (pipeline.Cancelled, asyncio.CancelledError):
+            completed_ok = False
             cur_task = asyncio.current_task()
             if cur_task is not None:
                 cur_task.uncancel()
             await finish(status="cancelled")
             await self.emit(rid, "done", {"status": "cancelled", **totals()})
         except pipeline.BudgetExceeded:
+            completed_ok = False
+            self._wake_if_snoozed(run["conversation_id"])
             msg = f"已达到单次预算上限 ${cfg.budget_usd:.2f}（已花费 ${ctx.spent_usd:.4f}），运行已停止。"
             await finish(status="failed", error=msg)
             await self.emit(rid, "budget_exceeded", {"spent_usd": ctx.spent_usd, "limit_usd": cfg.budget_usd})
             await self.emit(rid, "done", {"status": "failed", "error": msg, **totals()})
         except Exception as e:  # noqa: BLE001
+            completed_ok = False
+            self._wake_if_snoozed(run["conversation_id"])
             log.exception("run %s failed", rid)
             msg = f"{type(e).__name__}: {e}"
             await finish(status="failed", error=msg)
@@ -633,3 +778,8 @@ class RunManager:
                 self.run_images.pop(rid, None)
             if ev := self.signals.pop(rid, None):   # 让订阅者立刻发现任务已结束
                 ev.set()
+            if locals().get("completed_ok"):
+                try:
+                    self.drain_next_queued(run["conversation_id"])
+                except Exception:
+                    log.exception("drain queued message failed for %s", run["conversation_id"])

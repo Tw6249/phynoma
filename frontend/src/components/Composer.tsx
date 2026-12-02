@@ -1,17 +1,55 @@
-import { memo, useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import {
-  ArrowUp, AtSign, Bookmark, ChevronDown, Compass, FolderOpen, ImagePlus, Pin, Plus, Send, Shield,
-  ShieldAlert, ShieldCheck, SlidersHorizontal, Square, Trash2, X,
+  Archive, ArrowUp, AtSign, Bookmark, ChevronDown, Clock, Compass, CornerUpLeft, Cpu, FileText, FolderOpen,
+  ImagePlus, ListOrdered, MessageSquare, MessageSquareQuote, Pause, Pencil, Pin, Play, Plus, Puzzle, Send, Shield,
+  ShieldAlert, ShieldCheck, SlidersHorizontal, Square, Target, Trash2, X,
 } from "lucide-react";
 import { api } from "../lib/api";
-import type { ImageAttachment, Lineup, ModeOptionSpec, ModeSpec, ModelInfo, Permission, Preset, RoleConfig, RunConfig, Workspace } from "../lib/types";
+import { storageGet, storageSet } from "../lib/config";
+import { useExtensions } from "../lib/extensions";
+import type {
+  ComposerContextChip, Conversation, EngineInfo, ImageAttachment, Lineup, ModeOptionSpec, ModeSpec,
+  ModelInfo, Permission, Preset, QueuedMessage, RoleConfig, RunConfig, Workspace,
+} from "../lib/types";
 import { roleMeta } from "../lib/roles";
 import { modeIcon } from "../modes/iconMap";
 import { FALLBACK_MODES, getOptionValue, optionPatch, switchModePatch } from "../modes/useModes";
 import { fileIcon } from "../workbench/FileTree";
+import { useWorkbench } from "../workbench/WorkbenchContext";
 import type { GatewayTab } from "./GatewayModal";
 import { EFFORT_CN, ModelPicker, readLineupRole, RoleBar, writeLineupRole } from "./RoleBar";
 import { Button, cn, MenuItem, MenuLabel, MenuSeparator, Popover, Segmented, Switch } from "./ui";
+
+const STASH_KEY = "studio.composer.stash.v1";
+const FOLLOW_UP_KEY = "studio.composer.followUp";
+const LARGE_PASTE_THRESHOLD = 24_000;
+
+interface StashEntry {
+  id: string;
+  text: string;
+  attachments: string[];
+  chips: ComposerContextChip[];
+  savedAt: number;
+}
+
+function loadStashes(): StashEntry[] {
+  try {
+    const raw = storageGet(STASH_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.slice(0, 50) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStashes(items: StashEntry[]): void {
+  try {
+    storageSet(STASH_KEY, JSON.stringify(items.slice(0, 50)));
+  } catch {
+    /* ignore */
+  }
+}
 
 export const PERMISSIONS: Record<Permission, { label: string; desc: string; icon: typeof Shield; cls: string }> = {
   read_only: { label: "只读", desc: "只能读取文件，不能修改，也不能运行命令", icon: ShieldCheck, cls: "text-emerald-600 dark:text-emerald-400" },
@@ -36,6 +74,15 @@ interface Props {
   onConfig: (c: RunConfig, preset?: string | null) => void;
   onSend: (text: string, attachments: string[], images: ImageAttachment[]) => Promise<boolean>;
   onSteer?: (text: string) => Promise<boolean>;
+  onEnqueue?: (text: string, attachments: string[], images: ImageAttachment[]) => Promise<boolean>;
+  queue?: QueuedMessage[];
+  onSteerQueued?: (qid: string) => Promise<void>;
+  onDeleteQueued?: (qid: string) => Promise<void>;
+  onResumeQueue?: () => Promise<void>;
+  sentPrompts?: string[];
+  conversations?: Conversation[];
+  activeConversation?: Conversation | null;
+  onGoalCommand?: (action: "set" | "pause" | "resume" | "clear", criteria?: string) => Promise<void>;
   running: boolean;
   stopping?: boolean;
   onStop: () => void;
@@ -44,8 +91,9 @@ interface Props {
   workspace: Workspace | null;
   /** 外部填入的文本（例如欢迎页示例或 VS Code 发送选区），nonce 变化时生效 */
   seed?: { text: string; nonce: number; append?: boolean } | null;
-  /** 本机装了 Codex CLI 时显示「引擎」切换 */
+  /** 本机装了 Codex CLI 时显示「引擎」切换（向下兼容，优先使用 engines 列表） */
   codexAvailable?: boolean;
+  engines?: EngineInfo[];
   models: ModelInfo[];
   modelsError: string | null;
   onReloadModels: () => void;
@@ -76,11 +124,20 @@ function findMention(text: string, caret: number): Mention | null {
 
 const BAR_BTN = "composer-bar-btn inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[13px] transition-colors duration-150";
 
+type MentionOption =
+  | { kind: "file"; path: string }
+  | { kind: "thread"; conv: Conversation };
+
 function ComposerImpl(p: Props) {
-  const { config, onConfig, onSend, onSteer, running, stopping, onStop, disabled, disabledReason, workspace, seed, codexAvailable } = p;
+  const wb = useWorkbench();
+  const ext = useExtensions();
+  const { config, onConfig, onSend, onSteer, onEnqueue, running, stopping, onStop, disabled, disabledReason, workspace, seed, codexAvailable } = p;
   const modeList = p.modes && p.modes.length > 0 ? p.modes : FALLBACK_MODES;
-  const activeMode = modeList.find((m) => m.id === config.mode) ?? modeList.find((m) => m.id === "collab") ?? modeList[0];
+  const activeMode = modeList.find((m) => m.id === config.mode) ?? modeList.find((m) => m.id === "direct") ?? modeList[0];
   const pinnedModeIds = p.pinnedModeIds ?? [];
+  const queue = p.queue ?? [];
+  const sentPrompts = p.sentPrompts ?? [];
+
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
@@ -89,8 +146,71 @@ function ComposerImpl(p: Props) {
   const [results, setResults] = useState<string[]>([]);
   const [sel, setSel] = useState(0);
   const [searching, setSearching] = useState(false);
+  const [followUpMode, setFollowUpMode] = useState<"queue" | "steer">(() =>
+    storageGet(FOLLOW_UP_KEY) === "steer" ? "steer" : "queue",
+  );
+  const [stashes, setStashes] = useState<StashEntry[]>(loadStashes);
+  const [historyIdx, setHistoryIdx] = useState<number | null>(null);
+  const [historyDraft, setHistoryDraft] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
+
+  const toggleFollowUpMode = (next: "queue" | "steer") => {
+    setFollowUpMode(next);
+    storageSet(FOLLOW_UP_KEY, next);
+  };
+
+  // @ 联想合并：工作区文件 + 其他会话（@thread:<id>）
+  const threadMatches = useMemo(() => {
+    if (!mention) return [] as Conversation[];
+    const q = mention.query.toLowerCase();
+    const activeCid = p.activeConversation?.id;
+    return (p.conversations ?? [])
+      .filter((c) => c.id !== activeCid && (c.lifecycle_state ?? "active") !== "archived")
+      .filter((c) => !q || c.title.toLowerCase().includes(q) || `thread:${c.id}`.includes(q))
+      .slice(0, 5);
+  }, [mention, p.conversations, p.activeConversation?.id]);
+
+  const mentionOptions = useMemo<MentionOption[]>(() => [
+    ...results.map<MentionOption>((path) => ({ kind: "file", path })),
+    ...threadMatches.map<MentionOption>((conv) => ({ kind: "thread", conv })),
+  ], [results, threadMatches]);
+
+  const stashDraft = () => {
+    if (!text.trim() && attachments.length === 0 && wb.contextChips.length === 0) return;
+    const entry: StashEntry = {
+      id: `st-${Date.now()}`,
+      text,
+      attachments: [...attachments],
+      chips: [...wb.contextChips],
+      savedAt: Date.now(),
+    };
+    const next = [entry, ...stashes].slice(0, 50);
+    setStashes(next);
+    saveStashes(next);
+    setText("");
+    setAttachments([]);
+    wb.clearContextChips();
+    wb.toast("已暂存草稿（空输入框按 Ctrl+S 可恢复）");
+  };
+
+  const restoreStash = (entry: StashEntry) => {
+    setText(entry.text);
+    setAttachments(entry.attachments);
+    for (const ch of entry.chips) {
+      wb.addContextChip({ kind: ch.kind, label: ch.label, content: ch.content, meta: ch.meta });
+    }
+    const next = stashes.filter((s) => s.id !== entry.id);
+    setStashes(next);
+    saveStashes(next);
+    ref.current?.focus();
+  };
+
+  const deleteStash = (id: string) => {
+    const next = stashes.filter((s) => s.id !== id);
+    setStashes(next);
+    saveStashes(next);
+  };
 
   useEffect(() => {
     if (!seed) return;
@@ -148,12 +268,24 @@ function ComposerImpl(p: Props) {
     setMention(findMention(el.value, el.selectionStart ?? el.value.length));
   };
 
-  const pick = (path: string) => {
+  const pickOption = (opt: MentionOption) => {
     if (!mention) return;
-    const insert = `@${path} `;
+    if (opt.kind === "file") {
+      const insert = `@${opt.path} `;
+      const next = text.slice(0, mention.start) + insert + text.slice(mention.end);
+      setText(next);
+      setAttachments((a) => (a.includes(opt.path) ? a : [...a, opt.path]));
+      setMention(null);
+      const caret = mention.start + insert.length;
+      requestAnimationFrame(() => {
+        ref.current?.focus();
+        ref.current?.setSelectionRange(caret, caret);
+      });
+      return;
+    }
+    const insert = `@thread:${opt.conv.id} `;
     const next = text.slice(0, mention.start) + insert + text.slice(mention.end);
     setText(next);
-    setAttachments((a) => (a.includes(path) ? a : [...a, path]));
     setMention(null);
     const caret = mention.start + insert.length;
     requestAnimationFrame(() => {
@@ -202,22 +334,86 @@ function ComposerImpl(p: Props) {
     if (imgs.length > 0) {
       e.preventDefault();
       readImageFiles(imgs);
+      return;
+    }
+    const plain = e.clipboardData.getData("text/plain");
+    if (plain && plain.length >= LARGE_PASTE_THRESHOLD) {
+      e.preventDefault();
+      const kb = (plain.length / 1024).toFixed(1);
+      wb.addContextChip({
+        kind: "paste",
+        label: `大段粘贴文本 (${kb} KB)`,
+        content: `### 粘贴的长文本片段（${kb} KB）\n\`\`\`\n${plain}\n\`\`\``,
+      });
+      wb.toast(`长文本 (${kb} KB) 已自动折叠为上下文芯片，避免输入框卡顿`);
     }
   };
 
-  const canSteer = !!text.trim() && !sending && running && !!onSteer && !disabled;
-  const canSend = (!!text.trim() || images.length > 0) && !sending && !running && !disabled;
-  const submit = async () => {
+  const composeWithChips = (rawText: string) => {
+    if (wb.contextChips.length === 0) return rawText;
+    const chipBlock = wb.contextChips.map((ch) => ch.content).join("\n\n");
+    return rawText ? `${chipBlock}\n\n${rawText}` : chipBlock;
+  };
+
+  const hasContent = !!text.trim() || images.length > 0 || wb.contextChips.length > 0;
+  const canFollowUp = hasContent && !sending && running && !disabled && (!!onSteer || !!onEnqueue);
+  const canSend = hasContent && !sending && !running && !disabled;
+
+  const submit = async (overrideFollowUp?: "queue" | "steer") => {
     const trimmed = text.trim();
-    if (running && onSteer) {
-      if (!trimmed || sending || disabled) return;
+
+    // 侧边提问指令：无论主线程是否正在运行均可立即打开右侧侧聊
+    const sideMatch = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(trimmed);
+    if (sideMatch) {
+      const q = (sideMatch[1] ?? "").trim();
+      setText("");
+      wb.openSideChat({ question: q || undefined });
+      return;
+    }
+
+    // 持续目标指令：/goal <criteria | pause | resume | clear>
+    const goalMatch = /^\/goal(?:\s+([\s\S]*))?$/i.exec(trimmed);
+    if (goalMatch && p.onGoalCommand) {
+      const arg = (goalMatch[1] ?? "").trim();
+      setText("");
+      if (!arg) {
+        const cur = p.activeConversation?.goal_text;
+        wb.toast(cur ? `当前目标（${p.activeConversation?.goal_status ?? "active"}）：${cur}` : "当前会话未设置持续目标，用法：/goal 所有单测通过");
+        return;
+      }
+      const low = arg.toLowerCase();
+      if (low === "clear") await p.onGoalCommand("clear");
+      else if (low === "pause") await p.onGoalCommand("pause");
+      else if (low === "resume") await p.onGoalCommand("resume");
+      else await p.onGoalCommand("set", arg);
+      return;
+    }
+
+    if (running) {
+      if (!canFollowUp) return;
+      const effectiveMode: "queue" | "steer" =
+        overrideFollowUp ?? (isMultiStage ? "steer" : onEnqueue ? followUpMode : "steer");
+      const fullText = composeWithChips(trimmed || "请查看附带的上下文。");
       setSending(true);
-      const ok = await onSteer(trimmed);
+      let ok = false;
+      if (effectiveMode === "queue" && onEnqueue) {
+        ok = await onEnqueue(fullText, attachments, images);
+      } else if (onSteer) {
+        ok = await onSteer(fullText);
+      }
       setSending(false);
-      if (ok) setText("");
+      if (ok) {
+        setText("");
+        setAttachments([]);
+        setImages([]);
+        setMention(null);
+        setHistoryIdx(null);
+        wb.clearContextChips();
+      }
       ref.current?.focus();
       return;
     }
+
     if (!canSend) return;
     // 支持常用斜杠命令快速切模式
     const slash = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
@@ -225,73 +421,201 @@ function ComposerImpl(p: Props) {
     if (slash && slashTarget) {
       const rest = (slash[2] ?? "").trim();
       set(switchModePatch(config, slashTarget));
-      if (!rest) {
+      if (!rest && wb.contextChips.length === 0 && images.length === 0) {
         setText("");
         return;
       }
       setSending(true);
-      const ok = await onSend(rest, attachments, images);
+      const ok = await onSend(composeWithChips(rest || "请查看附带内容。"), attachments, images);
       setSending(false);
       if (ok) {
         setText("");
         setAttachments([]);
         setImages([]);
         setMention(null);
+        setHistoryIdx(null);
+        wb.clearContextChips();
       }
       ref.current?.focus();
       return;
     }
     setSending(true);
-    const ok = await onSend(trimmed || "请查看附带的图片。", attachments, images);
+    const ok = await onSend(composeWithChips(trimmed || (images.length > 0 ? "请查看附带的图片。" : "请根据以上审阅批注与引用内容进行处理。")), attachments, images);
     setSending(false);
     if (ok) {
       setText("");
       setAttachments([]);
       setImages([]);
       setMention(null);
+      setHistoryIdx(null);
+      wb.clearContextChips();
     }
     ref.current?.focus();
   };
 
   const discuss = config.mode === "discuss";
-  const collab = config.mode === "collab";
   const planMode = config.mode === "plan";
   const research = config.mode === "research";
   const direct = config.mode === "direct";
   const isMultiStage = activeMode.stages.length > 1;
   const showSteerBanner = running && activeMode.capabilities.supports_steering && isMultiStage && !!onSteer;
   const popupOpen = mention != null;
+  const activeGoal = p.activeConversation?.goal_text;
+  const activeGoalStatus = p.activeConversation?.goal_status;
+  const defaultFollowUp: "queue" | "steer" = isMultiStage ? "steer" : onEnqueue ? followUpMode : "steer";
 
   return (
     <div className="relative">
+      {/* 持续目标（/goal）状态条（由 autonomous-goal 扩展提供） */}
+      {ext.hasWidget("goal_bar") && activeGoal && activeGoalStatus && activeGoalStatus !== "completed" && (
+        <div className="mb-2 flex items-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/[0.06] px-3 py-1.5 text-[12px]">
+          <Target size={13.5} className="shrink-0 text-indigo-600 dark:text-indigo-400" />
+          <span className="min-w-0 flex-1 truncate text-fg/90" title={activeGoal}>
+            <strong className="font-medium text-indigo-700 dark:text-indigo-300">
+              {activeGoalStatus === "paused" ? "目标已暂停：" : "持续目标："}
+            </strong>
+            {activeGoal}
+          </span>
+          {p.onGoalCommand && (
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void p.onGoalCommand?.(activeGoalStatus === "paused" ? "resume" : "pause")}
+                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-panel px-2 py-0.5 text-[11px] text-fg hover:bg-hover"
+              >
+                {activeGoalStatus === "paused" ? <Play size={10} /> : <Pause size={10} />}
+                {activeGoalStatus === "paused" ? "继续" : "暂停"}
+              </button>
+              <button
+                type="button"
+                title="清除目标"
+                onClick={() => void p.onGoalCommand?.("clear")}
+                className="rounded p-0.5 text-subtle hover:bg-hover hover:text-fg"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 服务端排队消息架（Queued Messages Shelf） */}
+      {queue.length > 0 && (
+        <div className="mb-2 rounded-xl border border-hairline-strong bg-panel/95 p-2 text-[12px] shadow-pill">
+          <div className="mb-1 flex items-center justify-between px-1">
+            <span className="inline-flex items-center gap-1.5 font-medium text-muted">
+              <ListOrdered size={12.5} className="text-sky-600 dark:text-sky-400" />
+              排队中（{queue.length}）{running ? "· 本轮完成后自动执行" : "· 已暂停"}
+            </span>
+            {!running && p.onResumeQueue && (
+              <button
+                type="button"
+                onClick={() => void p.onResumeQueue?.()}
+                className="inline-flex items-center gap-1 rounded-md bg-fg px-2 py-0.5 text-[11px] font-medium text-bg hover:opacity-90"
+              >
+                <Play size={10} />
+                继续执行队列
+              </button>
+            )}
+          </div>
+          <div className="space-y-1">
+            {queue.map((q) => (
+              <div key={q.id} className="group flex items-center gap-1.5 rounded-lg bg-soft/75 px-2.5 py-1.5">
+                <span className="min-w-0 flex-1 truncate text-fg/85" title={q.message}>{q.message}</span>
+                {p.onSteerQueued && (
+                  <button
+                    type="button"
+                    title={running ? "立即作为插话注入当前运行" : "立即发送此条"}
+                    onClick={() => void p.onSteerQueued?.(q.id)}
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/15 dark:text-sky-300"
+                  >
+                    立即发送
+                  </button>
+                )}
+                {p.onDeleteQueued && (
+                  <>
+                    <button
+                      type="button"
+                      title="拉回输入框编辑"
+                      onClick={() => {
+                        setText((prev) => (prev.trim() ? `${q.message}\n\n${prev}` : q.message));
+                        void p.onDeleteQueued?.(q.id);
+                        ref.current?.focus();
+                      }}
+                      className="rounded p-1 text-subtle hover:bg-line hover:text-fg"
+                    >
+                      <Pencil size={11.5} />
+                    </button>
+                    <button
+                      type="button"
+                      title="移出队列"
+                      onClick={() => void p.onDeleteQueued?.(q.id)}
+                      className="rounded p-1 text-subtle hover:bg-line hover:text-red-500"
+                    >
+                      <X size={11.5} />
+                    </button>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {popupOpen && (
         <div className="absolute bottom-full left-2 right-2 z-40 mb-2 max-h-[320px] origin-bottom animate-popUp overflow-y-auto rounded-xl border border-line bg-panel p-1 shadow-pop dark:border-white/10">
-          {!workspace ? (
-            <div className="px-3 py-2.5 text-[12.5px] text-subtle">先选择一个项目文件夹，才能用 @ 引用文件。</div>
-          ) : results.length === 0 ? (
-            <div className="px-3 py-2.5 text-[12.5px] text-subtle">{searching ? "搜索中…" : mention.query ? `没有匹配「${mention.query}」的文件` : "没有文件"}</div>
+          {mentionOptions.length === 0 ? (
+            <div className="px-3 py-2.5 text-[12.5px] text-subtle">
+              {searching ? "搜索中…" : !workspace ? "选择项目文件夹可引用文件；或输入关键词引用其他会话" : mention.query ? `没有匹配「${mention.query}」的文件或会话` : "没有匹配项"}
+            </div>
           ) : (
             <>
-              <MenuLabel>引用文件</MenuLabel>
-              {results.map((path, i) => {
-                const Icon = fileIcon(path);
-                const name = path.split("/").pop() ?? path;
-                const dir = path.slice(0, path.length - name.length).replace(/\/$/, "");
+              {results.length > 0 && <MenuLabel>引用工作区文件</MenuLabel>}
+              {mentionOptions.map((opt, i) => {
+                const isFirstThread = opt.kind === "thread" && i === results.length;
+                if (opt.kind === "file") {
+                  const Icon = fileIcon(opt.path);
+                  const name = opt.path.split("/").pop() ?? opt.path;
+                  const dir = opt.path.slice(0, opt.path.length - name.length).replace(/\/$/, "");
+                  return (
+                    <button
+                      key={`f:${opt.path}`}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pickOption(opt);
+                      }}
+                      onMouseEnter={() => setSel(i)}
+                      className={cn("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left", i === sel && "bg-hover")}
+                    >
+                      <Icon size={14} className="shrink-0 text-subtle" />
+                      <span className="shrink-0 text-[13px]">{name}</span>
+                      <span className="min-w-0 truncate text-[12px] text-subtle">{dir}</span>
+                    </button>
+                  );
+                }
                 return (
-                  <button
-                    key={path}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      pick(path);
-                    }}
-                    onMouseEnter={() => setSel(i)}
-                    className={cn("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left", i === sel && "bg-hover")}
-                  >
-                    <Icon size={14} className="shrink-0 text-subtle" />
-                    <span className="shrink-0 text-[13px]">{name}</span>
-                    <span className="min-w-0 truncate text-[12px] text-subtle">{dir}</span>
-                  </button>
+                  <div key={`t:${opt.conv.id}`}>
+                    {isFirstThread && (
+                      <>
+                        {results.length > 0 && <MenuSeparator />}
+                        <MenuLabel>引用其他会话上下文</MenuLabel>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pickOption(opt);
+                      }}
+                      onMouseEnter={() => setSel(i)}
+                      className={cn("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left", i === sel && "bg-hover")}
+                    >
+                      <MessageSquare size={13.5} className="shrink-0 text-accent" />
+                      <span className="min-w-0 flex-1 truncate text-[13px]">{opt.conv.title}</span>
+                      <span className="shrink-0 font-mono text-[11px] text-subtle">@thread:{opt.conv.id.slice(0, 6)}</span>
+                    </button>
+                  </div>
                 );
               })}
               <div className="flex gap-3 border-t border-line px-2.5 pb-1 pt-1.5 text-[11px] text-subtle">
@@ -335,7 +659,9 @@ function ComposerImpl(p: Props) {
             )}
           </div>
         )}
-        {attachments.length > 0 && (
+
+        {/* 上下文芯片栏：文件附件 + 行内审阅批注 / 引用回复 / 侧聊结论 / 大段粘贴 */}
+        {(attachments.length > 0 || wb.contextChips.length > 0) && (
           <div className="flex flex-wrap gap-1 px-3 pt-3">
             {attachments.map((a) => {
               const Icon = fileIcon(a);
@@ -347,6 +673,31 @@ function ComposerImpl(p: Props) {
                     type="button"
                     aria-label="移除引用"
                     onClick={() => setAttachments((xs) => xs.filter((x) => x !== a))}
+                    className="rounded p-0.5 text-subtle hover:bg-line hover:text-fg"
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              );
+            })}
+            {wb.contextChips.map((ch) => {
+              const Icon =
+                ch.kind === "review_comment" ? Pencil
+                  : ch.kind === "quote" ? MessageSquareQuote
+                    : ch.kind === "side_chat" ? CornerUpLeft
+                      : FileText;
+              return (
+                <span
+                  key={ch.id}
+                  title={ch.content.slice(0, 400)}
+                  className="inline-flex max-w-[260px] items-center gap-1 rounded-lg border border-accent/25 bg-accent/[0.08] py-1 pl-2 pr-1 text-[12px] text-fg"
+                >
+                  <Icon size={11.5} className="shrink-0 text-accent" />
+                  <span className="truncate">{ch.label}</span>
+                  <button
+                    type="button"
+                    aria-label="移除上下文芯片"
+                    onClick={() => wb.removeContextChip(ch.id)}
                     className="rounded p-0.5 text-subtle hover:bg-line hover:text-fg"
                   >
                     <X size={11} />
@@ -393,6 +744,7 @@ function ComposerImpl(p: Props) {
           onPaste={onPaste}
           onChange={(e) => {
             setText(e.target.value);
+            if (historyIdx !== null) setHistoryIdx(null);
             setMention(findMention(e.target.value, e.target.selectionStart ?? e.target.value.length));
           }}
           onClick={syncMention}
@@ -401,20 +753,21 @@ function ComposerImpl(p: Props) {
           }}
           onBlur={() => window.setTimeout(() => setMention(null), 120)}
           onKeyDown={(e) => {
-            if (popupOpen && workspace && results.length > 0) {
+            const mod = e.ctrlKey || e.metaKey;
+            if (popupOpen && mentionOptions.length > 0) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSel((s) => (s + 1) % results.length);
+                setSel((s) => (s + 1) % mentionOptions.length);
                 return;
               }
               if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setSel((s) => (s - 1 + results.length) % results.length);
+                setSel((s) => (s - 1 + mentionOptions.length) % mentionOptions.length);
                 return;
               }
               if ((e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                pick(results[sel] ?? results[0]);
+                pickOption(mentionOptions[sel] ?? mentionOptions[0]);
                 return;
               }
             }
@@ -423,6 +776,55 @@ function ComposerImpl(p: Props) {
               setMention(null);
               return;
             }
+            // Prompt Stash：Ctrl/Cmd + S 暂存或恢复草稿
+            if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+              e.preventDefault();
+              if (text.trim() || attachments.length > 0 || wb.contextChips.length > 0) {
+                stashDraft();
+              } else if (stashes.length > 0) {
+                restoreStash(stashes[0]);
+                wb.toast("已恢复最近暂存的草稿");
+              }
+              return;
+            }
+            // Alt+Up 拉回最新排队消息到输入框编辑
+            if (e.altKey && e.key === "ArrowUp" && queue.length > 0 && p.onDeleteQueued) {
+              e.preventDefault();
+              const latest = queue[queue.length - 1];
+              setText(latest.message);
+              void p.onDeleteQueued(latest.id);
+              return;
+            }
+            // 历史提示词回溯（空输入框或正在浏览历史时按 ↑ / ↓）
+            if (!e.shiftKey && !mod && !e.altKey && sentPrompts.length > 0) {
+              const caretAtStart = (ref.current?.selectionStart ?? 0) === 0 && (ref.current?.selectionEnd ?? 0) === 0;
+              if (e.key === "ArrowUp" && (text === "" || (historyIdx !== null && caretAtStart))) {
+                e.preventDefault();
+                if (historyIdx === null) {
+                  setHistoryDraft(text);
+                  const nextIdx = sentPrompts.length - 1;
+                  setHistoryIdx(nextIdx);
+                  setText(sentPrompts[nextIdx]);
+                } else if (historyIdx > 0) {
+                  const nextIdx = historyIdx - 1;
+                  setHistoryIdx(nextIdx);
+                  setText(sentPrompts[nextIdx]);
+                }
+                return;
+              }
+              if (e.key === "ArrowDown" && historyIdx !== null) {
+                e.preventDefault();
+                if (historyIdx < sentPrompts.length - 1) {
+                  const nextIdx = historyIdx + 1;
+                  setHistoryIdx(nextIdx);
+                  setText(sentPrompts[nextIdx]);
+                } else {
+                  setHistoryIdx(null);
+                  setText(historyDraft);
+                }
+                return;
+              }
+            }
             if (e.key === "Escape" && running) {
               e.preventDefault();
               onStop();
@@ -430,41 +832,92 @@ function ComposerImpl(p: Props) {
             }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              void submit();
+              if (running && mod) {
+                // Ctrl/Cmd+Enter 在运行中执行相反动作（Queue <-> Steer）
+                void submit(defaultFollowUp === "queue" ? "steer" : "queue");
+              } else {
+                void submit();
+              }
             }
           }}
           placeholder={
             disabled
               ? disabledReason
               : running
-                ? discuss || collab || research
-                  ? research
-                    ? "作为主导者输入纠偏指示，按 Enter 立即打断并回正假说方向（输入 /converge 提前设计实验方案）…"
-                    : "作为主导者输入纠偏指示，按 Enter 立即打断当前发言并回正方向（输入 /converge 提前总结）…"
-                  : "运行中：输入补充指示按 Enter 可中途纠偏（或输入 /compact 压缩上下文）…"
-                : research
-                  ? workspace
-                    ? "提出你想验证的科学问题或机制假说：假说 ⇄ 红队证伪 → 最小对照实验 → 实证裁决并写入假设账本"
-                    : "提出科学假说：探索者 ⇄ 红队证伪 → 输出最小实验蓝图并存入假设账本（绑定工作区后可自动跑实验）"
-                  : discuss
-                      ? `提出议题，发散与评议角色会先多轮充分讨论并汇总共识，不贸然执行${workspace ? "（仅只读参考代码）" : ""}`
-                      : planMode
-                        ? "规划执行：智能体先只读调研并给出可执行计划，等你批准后再动手"
-                        : collab
-                          ? `描述任务，发散、评审、收敛、执行四个角色会协作完成${workspace ? "，@ 引用文件，可粘贴截图" : ""}`
-                          : direct
-                            ? workspace
-                              ? "让智能体读代码、改文件、跑命令，@ 引用文件，支持粘贴截图或 /discuss /plan /council"
-                              : "有什么可以帮你？支持粘贴截图或输入 /research /discuss /council 切换模式"
-                            : `${activeMode.name}：${activeMode.tagline || "输入你的问题或任务"}${workspace && activeMode.capabilities.forced_permission === "read_only" ? "（仅只读参考代码）" : ""}`
+                ? defaultFollowUp === "queue"
+                  ? "运行中：Enter 加入下一轮队列，Ctrl+Enter 立即插话…"
+                  : "运行中：Enter 立即插话纠偏，Ctrl+Enter 加入队列…"
+                : planMode
+                  ? "描述目标，智能体先调研并给出计划，待你批准后执行…"
+                  : direct
+                    ? workspace
+                      ? "输入任务，@ 引用文件或会话…"
+                      : "输入问题或任务…"
+                    : `${activeMode.name}：${activeMode.tagline || "输入你的问题或任务"}`
           }
           className="composer-autosize block max-h-[260px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[14.5px] leading-6 outline-none placeholder:text-subtle disabled:opacity-60"
         />
 
         <div className="composer-bar flex flex-wrap items-center justify-between gap-x-1 gap-y-1 px-2 pb-2 pt-1">
           <div className="flex min-w-0 flex-wrap items-center gap-0.5">
-            <PlusMenu workspace={workspace} onAt={insertAt} onBrowse={p.onBrowse}
-              onPickImages={() => imgInputRef.current?.click()} />
+            <PlusMenu
+              workspace={workspace}
+              onAt={insertAt}
+              onBrowse={p.onBrowse}
+              onPickImages={() => imgInputRef.current?.click()}
+              onOpenSideChat={ext.hasPanel("sidechat") ? () => wb.openSideChat() : undefined}
+              onStash={hasContent ? stashDraft : undefined}
+            />
+            {stashes.length > 0 && (
+              <Popover
+                side="top"
+                className="w-[300px] p-1"
+                trigger={({ toggle, open }) => (
+                  <button
+                    type="button"
+                    onClick={toggle}
+                    title={`草稿暂存箱（${stashes.length} 条，Ctrl+S 暂存/恢复）`}
+                    className={cn(BAR_BTN, "px-2", open ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg")}
+                  >
+                    <Archive size={14} />
+                    <span className="font-mono text-[11px]">{stashes.length}</span>
+                  </button>
+                )}
+              >
+                {(close) => (
+                  <div className="max-h-[260px] overflow-y-auto">
+                    <MenuLabel>暂存草稿（Ctrl+S）</MenuLabel>
+                    {stashes.map((st) => (
+                      <div key={st.id} className="group flex items-center gap-1 rounded-lg px-2 py-1.5 hover:bg-hover">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            restoreStash(st);
+                            close();
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="truncate text-[12.5px] text-fg">{st.text || `（${st.chips.length} 个上下文芯片）`}</div>
+                          <div className="text-[10.5px] text-subtle">
+                            {new Date(st.savedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
+                            {st.attachments.length ? ` · ${st.attachments.length} 文件` : ""}
+                            {st.chips.length ? ` · ${st.chips.length} 芯片` : ""}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          title="删除暂存"
+                          onClick={() => deleteStash(st.id)}
+                          className="rounded p-1 text-subtle hover:text-red-500"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Popover>
+            )}
             <ModeMenu
               config={config}
               set={set}
@@ -472,26 +925,52 @@ function ComposerImpl(p: Props) {
               activeMode={activeMode}
               pinnedModeIds={pinnedModeIds}
               onTogglePinMode={p.onTogglePinMode}
+              onOpenExtensions={p.onOpenSettings ? () => p.onOpenSettings?.("extensions") : undefined}
             />
             {workspace && activeMode.capabilities.forced_permission !== "read_only" && <PermissionMenu config={config} set={set} />}
             <OptionsMenu {...p} set={set} codex={!!(workspace && codexAvailable)} activeMode={activeMode} modes={modeList} />
           </div>
 
           <div className="ml-auto flex min-w-0 max-w-full items-center gap-1">
-            <ModelMenu config={config} activeMode={activeMode} models={p.models} modelsError={p.modelsError} onReloadModels={p.onReloadModels}
-              onChange={(lineup) => set({ lineup })} />
+            <EngineMenu
+              config={config}
+              set={set}
+              engines={p.engines}
+              codexAvailable={!!codexAvailable}
+              activeMode={activeMode}
+              onOpenEngineSettings={p.onOpenSettings ? () => p.onOpenSettings?.("engines") : undefined}
+            />
+            {(!config.engine || config.engine === "builtin") && (
+              <ModelMenu config={config} activeMode={activeMode} models={p.models} modelsError={p.modelsError} onReloadModels={p.onReloadModels}
+                onChange={(lineup) => set({ lineup })} />
+            )}
             {running ? (
               <div className="flex items-center gap-1">
-                {canSteer && (
-                  <button
-                    type="button"
-                    onClick={() => void submit()}
-                    title="作为主导者立即插话纠偏（Enter）"
-                    className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-sky-600 px-3 text-[12px] font-medium text-white transition-transform hover:bg-sky-500 active:scale-95"
-                  >
-                    <Send size={13} />
-                    <span>插话纠偏</span>
-                  </button>
+                {canFollowUp && (
+                  <div className="flex items-center gap-0.5 rounded-full border border-hairline-strong bg-soft/80 p-0.5">
+                    {!isMultiStage && onEnqueue && (
+                      <button
+                        type="button"
+                        onClick={() => toggleFollowUpMode(defaultFollowUp === "queue" ? "steer" : "queue")}
+                        title="切换运行中默认行为（Enter 默认 / Ctrl+Enter 相反）"
+                        className="rounded-full px-1.5 py-0.5 text-[10.5px] text-muted hover:bg-panel hover:text-fg"
+                      >
+                        {defaultFollowUp === "queue" ? "排队" : "插话"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void submit(defaultFollowUp)}
+                      title={defaultFollowUp === "queue" ? "加入下一轮队列（Enter）；Ctrl+Enter 立即插话" : "立即插话纠偏（Enter）；Ctrl+Enter 加入排队"}
+                      className={cn(
+                        "flex h-7 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-white transition-transform active:scale-95",
+                        defaultFollowUp === "queue" ? "bg-indigo-600 hover:bg-indigo-500" : "bg-sky-600 hover:bg-sky-500",
+                      )}
+                    >
+                      {defaultFollowUp === "queue" ? <Clock size={12} /> : <Send size={12} />}
+                      <span>{defaultFollowUp === "queue" ? "入队" : "插话"}</span>
+                    </button>
+                  </div>
                 )}
                 <button
                   type="button"
@@ -522,13 +1001,14 @@ function ComposerImpl(p: Props) {
         </div>
       </div>
 
-      {!workspace && !disabled && (
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-1.5 px-2 text-[12px] text-subtle">
-          <FolderOpen size={13} className="shrink-0" />
-          <span>未选择项目文件夹：智能体现在只能聊天，不能创建、修改文件或运行命令。</span>
+      {!workspace && !disabled && !!p.activeConversation && (
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-1.5 px-2 text-[11.5px] text-subtle">
+          <FolderOpen size={12.5} className="shrink-0" />
+          <span>当前为纯对话会话，</span>
           <button type="button" onClick={p.onBrowse} className="font-medium text-accent hover:underline">
-            选择文件夹
+            绑定项目文件夹
           </button>
+          <span>后可读写代码与执行命令。</span>
         </div>
       )}
     </div>
@@ -539,14 +1019,18 @@ export const Composer = memo(ComposerImpl);
 
 // ---------- 底栏菜单 ----------
 
-function PlusMenu({ workspace, onAt, onBrowse, onPickImages }: {
+function PlusMenu({ workspace, onAt, onBrowse, onPickImages, onOpenSideChat, onStash }: {
   workspace: Workspace | null;
-  onAt: () => void; onBrowse: () => void; onPickImages: () => void;
+  onAt: () => void;
+  onBrowse: () => void;
+  onPickImages: () => void;
+  onOpenSideChat?: () => void;
+  onStash?: () => void;
 }) {
   return (
     <Popover
       side="top"
-      className="w-[260px] p-1"
+      className="w-[268px] p-1"
       trigger={({ toggle, open }) => (
         <button type="button" onClick={toggle} aria-label="添加上下文" title="添加文件、图片或切换项目" className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg", open && "bg-hover text-fg")}>
           <Plus size={18} strokeWidth={1.75} />
@@ -555,10 +1039,19 @@ function PlusMenu({ workspace, onAt, onBrowse, onPickImages }: {
     >
       {(close) => (
         <>
-          <MenuItem icon={AtSign} label="引用文件" desc={workspace ? "也可以直接输入 @" : "需要先选择项目文件夹"} disabled={!workspace}
+          <MenuItem icon={AtSign} label="引用文件或会话" desc={workspace ? "输入 @ 联想工作区文件与其他会话" : "输入 @ 引用其他会话上下文"}
             onClick={() => { close(); onAt(); }} />
           <MenuItem icon={ImagePlus} label="添加图片" desc="也可以直接在输入框粘贴截图（最多 6 张）"
             onClick={() => { close(); onPickImages(); }} />
+          {onOpenSideChat && (
+            <MenuItem icon={MessageSquare} label="打开侧边提问（/side）" desc="不污染主对话上下文的独立旁路提问"
+              onClick={() => { close(); onOpenSideChat(); }} />
+          )}
+          {onStash && (
+            <MenuItem icon={Archive} label="暂存当前草稿（Ctrl+S）" desc="保留文本与芯片到草稿箱，稍后恢复"
+              onClick={() => { close(); onStash(); }} />
+          )}
+          <MenuSeparator />
           <MenuItem icon={FolderOpen} label={workspace ? "换一个项目文件夹…" : "选择项目文件夹…"} onClick={() => { close(); onBrowse(); }} />
         </>
       )}
@@ -573,7 +1066,7 @@ function modeIconColor(spec: ModeSpec): string | undefined {
 }
 
 function ModeMenu({
-  config, set, modes, activeMode, pinnedModeIds, onTogglePinMode,
+  config, set, modes, activeMode, pinnedModeIds, onTogglePinMode, onOpenExtensions,
 }: {
   config: RunConfig;
   set: (p: Partial<RunConfig>) => void;
@@ -581,6 +1074,7 @@ function ModeMenu({
   activeMode: ModeSpec;
   pinnedModeIds: string[];
   onTogglePinMode?: (id: string) => void;
+  onOpenExtensions?: () => void;
 }) {
   const mode = config.mode;
   const Icon = modeIcon(activeMode.icon);
@@ -660,6 +1154,129 @@ function ModeMenu({
               <MenuSeparator />
               <MenuLabel>扩展模式</MenuLabel>
               {libraryModes.map((m) => renderModeRow(m, close, true))}
+            </>
+          )}
+          {onOpenExtensions && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                icon={Puzzle}
+                label="管理扩展插件…"
+                desc="按需启用多模型协作、科研工作台或自定义模式"
+                onClick={() => {
+                  close();
+                  onOpenExtensions();
+                }}
+              />
+            </>
+          )}
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+/** 输入框右侧的一级引擎切换胶囊：支持在内置引擎、Claude Code、Codex 与 ACP 之间 1 键切换 */
+function EngineMenu({
+  config,
+  set,
+  engines,
+  codexAvailable,
+  activeMode,
+  onOpenEngineSettings,
+}: {
+  config: RunConfig;
+  set: (patch: Partial<RunConfig>) => void;
+  engines?: EngineInfo[];
+  codexAvailable: boolean;
+  activeMode: ModeSpec;
+  onOpenEngineSettings?: () => void;
+}) {
+  if (!activeMode.capabilities.supports_codex_engine) return null;
+  const list = engines ?? [];
+  const availableExternal = list.filter((e) => e.id !== "builtin" && e.available);
+  if (availableExternal.length === 0 && !codexAvailable) return null;
+
+  const currentKey = config.engine === "acp" && config.engine_id ? `acp:${config.engine_id}` : (config.engine ?? "builtin");
+  const currentLabel =
+    config.engine === "claude"
+      ? "Claude Code"
+      : config.engine === "codex"
+        ? "Codex"
+        : config.engine === "acp"
+          ? list.find((e) => e.id === currentKey)?.name || "ACP"
+          : "内置";
+  const isExternal = config.engine && config.engine !== "builtin";
+
+  return (
+    <Popover
+      side="top"
+      align="right"
+      className="w-[290px] p-1"
+      trigger={({ toggle, open }) => (
+        <button
+          type="button"
+          onClick={toggle}
+          title="切换执行引擎（支持跨引擎便携交接上下文）"
+          className={cn(
+            BAR_BTN,
+            isExternal
+              ? "bg-accent/[0.1] text-accent ring-1 ring-inset ring-accent/20 hover:bg-accent/[0.15]"
+              : open
+                ? "bg-hover text-fg"
+                : "text-muted hover:bg-hover hover:text-fg",
+          )}
+        >
+          <Cpu size={14} strokeWidth={1.8} />
+          <span className="max-w-[120px] truncate">{currentLabel}</span>
+          <ChevronDown size={11.5} className="opacity-70" />
+        </button>
+      )}
+    >
+      {(close) => (
+        <div>
+          <MenuLabel>执行引擎（中途切换自动交接上下文）</MenuLabel>
+          <MenuItem
+            icon={Cpu}
+            label="Phynoma 内置引擎"
+            desc="通过内置网关或 API 模型执行"
+            checked={!config.engine || config.engine === "builtin"}
+            onClick={() => {
+              set({ engine: "builtin", engine_id: null });
+              close();
+            }}
+          />
+          {availableExternal.map((eng) => {
+            const checked = currentKey === eng.id;
+            return (
+              <MenuItem
+                key={eng.id}
+                icon={Cpu}
+                label={eng.name}
+                desc={eng.description}
+                checked={checked}
+                onClick={() => {
+                  if (eng.kind === "acp") {
+                    set({ engine: "acp", engine_id: eng.id.replace(/^acp:/, "") });
+                  } else {
+                    set({ engine: eng.kind, engine_id: null });
+                  }
+                  close();
+                }}
+              />
+            );
+          })}
+          {onOpenEngineSettings && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                icon={SlidersHorizontal}
+                label="配置执行引擎与 ACP 代理…"
+                onClick={() => {
+                  close();
+                  onOpenEngineSettings();
+                }}
+              />
             </>
           )}
         </div>
@@ -792,14 +1409,23 @@ function ModeOptionRow({ opt, config, set }: {
 
 function OptionsMenu(p: Props & { set: (patch: Partial<RunConfig>) => void; codex: boolean; activeMode: ModeSpec; modes: ModeSpec[] }) {
   const { config, set, activeMode, modes } = p;
-  const canCodex = p.codex && activeMode.capabilities.supports_codex_engine;
+  const engines = p.engines ?? [];
+  const supportsExternalEngine = !!p.workspace && activeMode.capabilities.supports_codex_engine;
+  const externalEngines = engines.filter((e) => e.id !== "builtin" && e.available);
+  const canExternal = supportsExternalEngine && (p.codex || externalEngines.length > 0);
+  const currentEngineKey = config.engine === "acp" && config.engine_id ? `acp:${config.engine_id}` : (config.engine ?? "builtin");
+  const currentEngineName =
+    config.engine === "codex" ? "Codex"
+      : config.engine === "claude" ? "Claude Code"
+        : config.engine === "acp" ? (engines.find((e) => e.id === currentEngineKey)?.name || "ACP")
+          : null;
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const summary = [
     ...activeMode.options.map((opt) => summarizeOption(config, opt, activeMode.id)),
     config.tools.includes("web_search") && "联网",
-    canCodex && config.engine === "codex" && "Codex",
+    supportsExternalEngine && currentEngineName,
   ].filter(Boolean) as string[];
 
   return (
@@ -873,11 +1499,64 @@ function OptionsMenu(p: Props & { set: (patch: Partial<RunConfig>) => void; code
             <Switch checked={config.tools.includes("web_search")}
               onChange={(v) => set({ tools: v ? [...config.tools.filter((t) => t !== "web_search"), "web_search"] : config.tools.filter((t) => t !== "web_search") })} />
           </OptionRow>
-          {canCodex && (
-            <OptionRow label="执行引擎" desc={config.engine === "codex" ? "交给本机 Codex CLI，命令在它的沙箱里运行" : "本应用的工具循环，命令逐条经你批准"}>
-              <Segmented size="sm" value={config.engine ?? "builtin"} onChange={(v) => set({ engine: v })}
-                options={[{ value: "builtin", label: "内置" }, { value: "codex", label: "Codex" }]} />
-            </OptionRow>
+          {supportsExternalEngine && (
+            <div className="rounded-lg px-2.5 py-[7px]">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[13px] leading-5">执行引擎（多代理控制平面）</div>
+                {p.onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close();
+                      p.onOpenSettings!("engines");
+                    }}
+                    className="text-[11.5px] font-medium text-accent hover:underline"
+                  >
+                    配置 Claude / ACP →
+                  </button>
+                )}
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => set({ engine: "builtin", engine_id: null })}
+                  className={cn(
+                    "rounded-md border px-2 py-1 text-[11.5px] transition-colors",
+                    currentEngineKey === "builtin"
+                      ? "border-fg bg-fg font-medium text-bg"
+                      : "border-hairline-strong bg-soft/60 text-muted hover:text-fg",
+                  )}
+                >
+                  内置引擎
+                </button>
+                {(canExternal ? (engines.length > 0 ? engines.filter((e) => e.id !== "builtin") : [{ id: "codex", kind: "codex" as const, name: "Codex", available: p.codex, description: "" }]) : []).map((eng) => {
+                  const selected = currentEngineKey === eng.id;
+                  return (
+                    <button
+                      key={eng.id}
+                      type="button"
+                      disabled={!eng.available}
+                      title={eng.available ? eng.description : `${eng.name}（本机未检测到 CLI）`}
+                      onClick={() => {
+                        if (eng.kind === "acp") set({ engine: "acp", engine_id: eng.agent_id ?? eng.id.replace(/^acp:/, "") });
+                        else set({ engine: eng.kind, engine_id: null });
+                      }}
+                      className={cn(
+                        "rounded-md border px-2 py-1 text-[11.5px] transition-colors disabled:opacity-40",
+                        selected
+                          ? "border-fg bg-fg font-medium text-bg"
+                          : "border-hairline-strong bg-soft/60 text-muted hover:text-fg",
+                      )}
+                    >
+                      {eng.name.replace(" CLI", "").replace("OpenAI ", "")}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-1 text-[11px] leading-4 text-subtle">
+                中途切换引擎时，Phynoma 会自动按预算打包便携上下文交接（Portable Handoff）给新引擎。
+              </div>
+            </div>
           )}
           <OptionRow
             label="本次任务上限"

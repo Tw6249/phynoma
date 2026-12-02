@@ -90,21 +90,51 @@ CREATE TABLE IF NOT EXISTS gateway_usage (
   status INTEGER NOT NULL DEFAULT 200
 );
 CREATE INDEX IF NOT EXISTS gateway_usage_ts ON gateway_usage(ts DESC);
+CREATE TABLE IF NOT EXISTS queued_messages (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  message TEXT NOT NULL,
+  config TEXT NOT NULL,
+  attachments TEXT NOT NULL DEFAULT '[]',
+  images TEXT NOT NULL DEFAULT '[]',
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS queued_messages_conv ON queued_messages(conversation_id, position, created_at);
+CREATE TABLE IF NOT EXISTS remote_sessions (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL DEFAULT '远程设备',
+  client_ip TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL,
+  last_seen_at REAL NOT NULL,
+  expires_at REAL NOT NULL,
+  revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS remote_sessions_hash ON remote_sessions(token_hash);
 """
 
 # 旧库升级：(表, 列, 定义)
 MIGRATIONS = [
     ("conversations", "workspace", "TEXT"),
     ("conversations", "parent_id", "TEXT"),
+    ("conversations", "pinned", "INTEGER NOT NULL DEFAULT 0"),
+    ("conversations", "lifecycle_state", "TEXT NOT NULL DEFAULT 'active'"),
+    ("conversations", "snooze_until", "REAL"),
+    ("conversations", "side_parent_id", "TEXT"),
+    ("conversations", "goal_text", "TEXT"),
+    ("conversations", "goal_status", "TEXT"),
     ("runs", "attachments", "TEXT"),
     ("runs", "summary", "TEXT"),          # 这次运行的操作记录（读/改了哪些文件、跑了哪些命令），给下一轮当上下文
-    ("runs", "engine_state", "TEXT"),     # 执行引擎的状态，例如 Codex 会话 id
+    ("runs", "engine_state", "TEXT"),     # 执行引擎的状态，例如 Codex / Claude / ACP 会话 id
     ("runs", "mode_state", "TEXT"),       # 模式暂停/续跑检查点状态（JSON）
 ]
 
 TERMINAL = ("completed", "failed", "cancelled")
+LIFECYCLE_STATES = ("active", "settled", "snoozed", "archived")
 JSON_COLS = (
-    "config", "spec", "verdict", "attachments", "engine_state", "mode_state", "payload",
+    "config", "spec", "verdict", "attachments", "images", "engine_state", "mode_state", "payload",
     "falsification_criteria", "evidence", "counterexamples", "confounds", "next_hypotheses",
 )
 
@@ -118,6 +148,12 @@ def _row(r: sqlite3.Row | None) -> dict | None:
             d[k] = json.loads(d[k])
     if "cost_unknown" in d:
         d["cost_unknown"] = bool(d["cost_unknown"])
+    if "pinned" in d:
+        d["pinned"] = bool(d["pinned"])
+    if "revoked" in d:
+        d["revoked"] = bool(d["revoked"])
+    if "lifecycle_state" in d and not d["lifecycle_state"]:
+        d["lifecycle_state"] = "active"
     return d
 
 
@@ -176,28 +212,133 @@ class Store:
 
     # ---------- 会话 ----------
 
-    def create_conversation(self, title: str, workspace: str | None = None) -> dict:
+    def create_conversation(
+        self,
+        title: str,
+        workspace: str | None = None,
+        *,
+        side_parent_id: str | None = None,
+    ) -> dict:
         now = time.time()
         cid = uuid.uuid4().hex[:12]
-        self._exec("INSERT INTO conversations (id, title, created_at, updated_at, workspace) VALUES (?,?,?,?,?)",
-                   (cid, title[:60] or "新会话", now, now, workspace))
+        self._exec(
+            """INSERT INTO conversations
+               (id, title, created_at, updated_at, workspace, side_parent_id, lifecycle_state, pinned)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (cid, title[:60] or "新会话", now, now, workspace, side_parent_id, "active", 0),
+        )
         return self.get_conversation(cid)  # type: ignore[return-value]
 
     def set_conversation_workspace(self, cid: str, workspace: str | None) -> None:
         self._exec("UPDATE conversations SET workspace=? WHERE id=?", (workspace, cid))
 
+    def set_conversation_pinned(self, cid: str, pinned: bool) -> None:
+        self._exec("UPDATE conversations SET pinned=? WHERE id=?", (1 if pinned else 0, cid))
+
+    def set_conversation_lifecycle(
+        self,
+        cid: str,
+        state: str,
+        *,
+        snooze_until: float | None = None,
+    ) -> None:
+        if state not in LIFECYCLE_STATES:
+            raise ValueError(f"无效的会话状态：{state}")
+        su = snooze_until if state == "snoozed" else None
+        self._exec(
+            "UPDATE conversations SET lifecycle_state=?, snooze_until=? WHERE id=?",
+            (state, su, cid),
+        )
+        # 归档父线程时同步归档其侧边提问；重新激活父线程时恢复侧聊
+        if state == "archived":
+            self._exec("UPDATE conversations SET lifecycle_state='archived' WHERE side_parent_id=?", (cid,))
+        elif state == "active":
+            self._exec(
+                "UPDATE conversations SET lifecycle_state='active' WHERE side_parent_id=? AND lifecycle_state='archived'",
+                (cid,),
+            )
+
+    def set_conversation_goal(self, cid: str, goal_text: str | None, goal_status: str | None = None) -> None:
+        self._exec(
+            "UPDATE conversations SET goal_text=?, goal_status=? WHERE id=?",
+            (goal_text, goal_status, cid),
+        )
+
+    def wake_due_snoozed(self, now: float | None = None) -> int:
+        ts = time.time() if now is None else float(now)
+        cur = self._exec(
+            """UPDATE conversations SET lifecycle_state='active', snooze_until=NULL
+               WHERE lifecycle_state='snoozed' AND snooze_until IS NOT NULL AND snooze_until > 0 AND snooze_until <= ?""",
+            (ts,),
+        )
+        return cur.rowcount
+
     def get_conversation(self, cid: str) -> dict | None:
         return self._one("SELECT * FROM conversations WHERE id=?", (cid,))
 
-    def list_conversations(self, limit: int = 200) -> list[dict]:
-        return self._all("""SELECT c.*, (SELECT status FROM runs WHERE conversation_id=c.id
-                               ORDER BY created_at DESC LIMIT 1) AS last_status
-                            FROM conversations c ORDER BY updated_at DESC LIMIT ?""", (limit,))
+    def list_conversations(self, limit: int = 200, *, include_side_chats: bool = False) -> list[dict]:
+        self.wake_due_snoozed()
+        where = "" if include_side_chats else "WHERE c.side_parent_id IS NULL"
+        return self._all(
+            f"""SELECT c.*,
+                       (SELECT status FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC LIMIT 1) AS last_status,
+                       (SELECT COUNT(*) FROM queued_messages WHERE conversation_id=c.id) AS queued_count,
+                       (SELECT COUNT(*) FROM conversations sc WHERE sc.side_parent_id=c.id) AS side_chat_count
+                FROM conversations c
+                {where}
+                ORDER BY c.pinned DESC, c.updated_at DESC
+                LIMIT ?""",
+            (limit,),
+        )
+
+    def list_side_chats(self, parent_cid: str) -> list[dict]:
+        return self._all(
+            """SELECT c.*,
+                      (SELECT status FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC LIMIT 1) AS last_status
+               FROM conversations c
+               WHERE c.side_parent_id=?
+               ORDER BY c.updated_at DESC""",
+            (parent_cid,),
+        )
+
+    def search_conversations(self, query: str, *, include_archived: bool = False, limit: int = 30) -> list[dict]:
+        """全文搜索会话：同时匹配标题、工作区路径及历史消息/交付正文。"""
+        self.wake_due_snoozed()
+        q = (query or "").strip()
+        if not q:
+            return self.list_conversations(limit=limit)
+        like = f"%{q}%"
+        arch_clause = "" if include_archived else "AND COALESCE(c.lifecycle_state, 'active') != 'archived'"
+        rows = self._all(
+            f"""SELECT c.*,
+                       (SELECT status FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC LIMIT 1) AS last_status,
+                       (SELECT message FROM runs WHERE conversation_id=c.id
+                        AND (message LIKE ? OR COALESCE(final_output, '') LIKE ?)
+                        ORDER BY created_at DESC LIMIT 1) AS matched_message
+                FROM conversations c
+                WHERE c.side_parent_id IS NULL
+                  {arch_clause}
+                  AND (
+                    c.title LIKE ?
+                    OR COALESCE(c.workspace, '') LIKE ?
+                    OR EXISTS (
+                      SELECT 1 FROM runs r
+                      WHERE r.conversation_id = c.id
+                        AND (r.message LIKE ? OR COALESCE(r.final_output, '') LIKE ?)
+                    )
+                  )
+                ORDER BY c.pinned DESC, c.updated_at DESC
+                LIMIT ?""",
+            (like, like, like, like, like, like, limit),
+        )
+        return rows
 
     def rename_conversation(self, cid: str, title: str) -> None:
         self._exec("UPDATE conversations SET title=? WHERE id=?", (title[:60], cid))
 
     def delete_conversation(self, cid: str) -> None:
+        # 级联清理该线程下的侧边提问
+        self._exec("DELETE FROM conversations WHERE side_parent_id=?", (cid,))
         self._exec("DELETE FROM conversations WHERE id=?", (cid,))
 
     def touch_conversation(self, cid: str) -> None:
@@ -336,13 +477,32 @@ class Store:
 
     def last_codex_thread(self, rid: str) -> str | None:
         """同一会话里上一次用 Codex 执行的会话 id（智能体模式续接用）。"""
+        state = self.last_engine_state(rid)
+        return (state or {}).get("codex_thread") if state else None
+
+    def last_engine_state(self, rid: str) -> dict | None:
+        """同一会话里上一轮已记录的执行引擎状态（含 engine 标识及 codex/claude/acp 原生会话 id）。"""
         run = self.get_run(rid)
         if not run:
             return None
-        rows = self._all("""SELECT engine_state FROM runs WHERE conversation_id=? AND created_at < ?
-                            AND engine_state IS NOT NULL ORDER BY created_at DESC LIMIT 1""",
-                         (run["conversation_id"], run["created_at"]))
-        return (rows[0]["engine_state"] or {}).get("codex_thread") if rows else None
+        rows = self._all(
+            """SELECT engine_state, config FROM runs WHERE conversation_id=? AND created_at < ?
+               ORDER BY created_at DESC LIMIT 1""",
+            (run["conversation_id"], run["created_at"]),
+        )
+        if not rows:
+            return None
+        eng = dict(rows[0]["engine_state"]) if isinstance(rows[0].get("engine_state"), dict) else {}
+        if "engine" not in eng:
+            cfg = rows[0].get("config") if isinstance(rows[0].get("config"), dict) else {}
+            if cfg.get("engine") == "acp":
+                aid = str(cfg.get("engine_id") or "").removeprefix("acp:").strip()
+                eng["engine"] = f"acp:{aid}" if aid else "acp"
+            elif cfg.get("engine"):
+                eng["engine"] = str(cfg["engine"])
+            else:
+                eng["engine"] = "builtin"
+        return eng
 
     def orphaned_runs(self) -> list[dict]:
         return self._all("SELECT * FROM runs WHERE status='running'")
@@ -647,3 +807,248 @@ class Store:
                LIMIT ?""",
             (float(since_ts), int(limit)),
         )
+
+    # ---------- 服务端消息队列（Prompt Queue） ----------
+
+    def list_queue(self, conversation_id: str) -> list[dict]:
+        return self._all(
+            "SELECT * FROM queued_messages WHERE conversation_id=? ORDER BY position ASC, created_at ASC",
+            (conversation_id,),
+        )
+
+    def get_queued_message(self, qid: str) -> dict | None:
+        return self._one("SELECT * FROM queued_messages WHERE id=?", (qid,))
+
+    def enqueue_message(
+        self,
+        conversation_id: str,
+        message: str,
+        config: dict,
+        attachments: list[str] | None = None,
+        images: list[dict] | None = None,
+    ) -> dict:
+        qid = f"qmsg-{uuid.uuid4().hex[:10]}"
+        now = time.time()
+        with self.lock:
+            row = self.db.execute(
+                "SELECT COALESCE(MAX(position), -1) FROM queued_messages WHERE conversation_id=?",
+                (conversation_id,),
+            ).fetchone()
+            pos = int(row[0]) + 1 if row else 0
+            self.db.execute(
+                """INSERT INTO queued_messages
+                   (id, conversation_id, message, config, attachments, images, position, created_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (
+                    qid,
+                    conversation_id,
+                    message,
+                    json.dumps(config, ensure_ascii=False),
+                    json.dumps(attachments or [], ensure_ascii=False),
+                    json.dumps(images or [], ensure_ascii=False),
+                    pos,
+                    now,
+                ),
+            )
+            self.db.commit()
+        return self.get_queued_message(qid)  # type: ignore[return-value]
+
+    def update_queued_message(self, qid: str, *, message: str | None = None, config: dict | None = None) -> dict | None:
+        fields: dict[str, Any] = {}
+        if message is not None:
+            fields["message"] = message
+        if config is not None:
+            fields["config"] = json.dumps(config, ensure_ascii=False)
+        if not fields:
+            return self.get_queued_message(qid)
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self._exec(f"UPDATE queued_messages SET {cols} WHERE id=?", (*fields.values(), qid))
+        return self.get_queued_message(qid)
+
+    def delete_queued_message(self, qid: str) -> bool:
+        cur = self._exec("DELETE FROM queued_messages WHERE id=?", (qid,))
+        return cur.rowcount > 0
+
+    def pop_next_queued(self, conversation_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT * FROM queued_messages WHERE conversation_id=? ORDER BY position ASC, created_at ASC LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+            if not row:
+                return None
+            item = _row(row)
+            self.db.execute("DELETE FROM queued_messages WHERE id=?", (row["id"],))
+            self.db.commit()
+            return item
+
+    # ---------- 远程设备配对会话（Remote Access） ----------
+
+    def create_remote_session(
+        self,
+        *,
+        token_hash: str,
+        label: str,
+        client_ip: str = "",
+        user_agent: str = "",
+        ttl_seconds: int = 30 * 86400,
+    ) -> dict:
+        now = time.time()
+        sid = f"rs-{uuid.uuid4().hex[:10]}"
+        self._exec(
+            """INSERT INTO remote_sessions
+               (id, token_hash, label, client_ip, user_agent, created_at, last_seen_at, expires_at, revoked)
+               VALUES (?,?,?,?,?,?,?,?,0)""",
+            (sid, token_hash, label[:80] or "远程设备", client_ip[:64], user_agent[:240], now, now, now + ttl_seconds),
+        )
+        return self._one("SELECT * FROM remote_sessions WHERE id=?", (sid,))  # type: ignore[return-value]
+
+    def get_remote_session_by_hash(self, token_hash: str) -> dict | None:
+        return self._one(
+            "SELECT * FROM remote_sessions WHERE token_hash=? AND revoked=0 AND expires_at>?",
+            (token_hash, time.time()),
+        )
+
+    def touch_remote_session(self, sid: str, client_ip: str = "") -> None:
+        if client_ip:
+            self._exec("UPDATE remote_sessions SET last_seen_at=?, client_ip=? WHERE id=?", (time.time(), client_ip[:64], sid))
+        else:
+            self._exec("UPDATE remote_sessions SET last_seen_at=? WHERE id=?", (time.time(), sid))
+
+    def list_remote_sessions(self) -> list[dict]:
+        return self._all(
+            """SELECT id, label, client_ip, user_agent, created_at, last_seen_at, expires_at, revoked
+               FROM remote_sessions WHERE revoked=0 AND expires_at>? ORDER BY last_seen_at DESC""",
+            (time.time(),),
+        )
+
+    def revoke_remote_session(self, sid: str) -> bool:
+        cur = self._exec("UPDATE remote_sessions SET revoked=1 WHERE id=?", (sid,))
+        return cur.rowcount > 0
+
+    def revoke_all_remote_sessions(self) -> int:
+        cur = self._exec("UPDATE remote_sessions SET revoked=1 WHERE revoked=0")
+        return cur.rowcount
+
+    # ---------- Vault 同步导入 / 导出（按单会话粒度无锁合并） ----------
+
+    def export_conversation_bundle(self, cid: str) -> dict | None:
+        conv = self.get_conversation(cid)
+        if not conv:
+            return None
+        runs = self.runs_of(cid)
+        events_by_run: dict[str, list[dict]] = {}
+        for r in runs:
+            events_by_run[r["id"]] = self.events(r["id"], compact=True)
+        return {
+            "version": 1,
+            "conversation": conv,
+            "runs": runs,
+            "events_by_run": events_by_run,
+        }
+
+    def import_conversation_bundle(self, bundle: dict) -> str:
+        """合并单条会话快照：返回 'inserted' | 'updated' | 'skipped'。"""
+        conv = bundle.get("conversation")
+        if not isinstance(conv, dict) or not conv.get("id"):
+            return "skipped"
+        cid = str(conv["id"])
+        remote_upd = float(conv.get("updated_at") or 0)
+        existing = self.get_conversation(cid)
+        if existing and float(existing.get("updated_at") or 0) >= remote_upd - 1e-6:
+            return "skipped"
+
+        with self.lock:
+            now = time.time()
+            self.db.execute(
+                """INSERT INTO conversations
+                   (id, title, created_at, updated_at, workspace, pinned, lifecycle_state, snooze_until,
+                    side_parent_id, goal_text, goal_status)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     title=excluded.title,
+                     updated_at=excluded.updated_at,
+                     pinned=excluded.pinned,
+                     lifecycle_state=excluded.lifecycle_state,
+                     snooze_until=excluded.snooze_until,
+                     side_parent_id=excluded.side_parent_id,
+                     goal_text=excluded.goal_text,
+                     goal_status=excluded.goal_status""",
+                (
+                    cid,
+                    str(conv.get("title") or "新会话")[:80],
+                    float(conv.get("created_at") or now),
+                    remote_upd or now,
+                    conv.get("workspace"),
+                    1 if conv.get("pinned") else 0,
+                    str(conv.get("lifecycle_state") or "active"),
+                    conv.get("snooze_until"),
+                    conv.get("side_parent_id"),
+                    conv.get("goal_text"),
+                    conv.get("goal_status"),
+                ),
+            )
+            runs = bundle.get("runs") or []
+            events_by_run = bundle.get("events_by_run") or {}
+            for r in runs:
+                if not isinstance(r, dict) or not r.get("id"):
+                    continue
+                rid = str(r["id"])
+                cfg_val = r.get("config")
+                cfg_json = cfg_val if isinstance(cfg_val, str) else json.dumps(cfg_val or {}, ensure_ascii=False)
+                spec_val = r.get("spec")
+                spec_json = None if spec_val is None else (spec_val if isinstance(spec_val, str) else json.dumps(spec_val, ensure_ascii=False))
+                verdict_val = r.get("verdict")
+                verdict_json = None if verdict_val is None else (verdict_val if isinstance(verdict_val, str) else json.dumps(verdict_val, ensure_ascii=False))
+                self.db.execute(
+                    """INSERT INTO runs
+                       (id, conversation_id, message, config, status, spec, draft, verdict,
+                        final_output, error, cost_usd, tokens, steps, active_ms, cost_unknown,
+                        created_at, updated_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(id) DO UPDATE SET
+                         status=excluded.status,
+                         spec=excluded.spec,
+                         draft=excluded.draft,
+                         verdict=excluded.verdict,
+                         final_output=excluded.final_output,
+                         error=excluded.error,
+                         cost_usd=excluded.cost_usd,
+                         tokens=excluded.tokens,
+                         steps=excluded.steps,
+                         active_ms=excluded.active_ms,
+                         updated_at=excluded.updated_at""",
+                    (
+                        rid,
+                        cid,
+                        str(r.get("message") or ""),
+                        cfg_json,
+                        str(r.get("status") or "completed"),
+                        spec_json,
+                        r.get("draft"),
+                        verdict_json,
+                        r.get("final_output"),
+                        r.get("error"),
+                        float(r.get("cost_usd") or 0.0),
+                        int(r.get("tokens") or 0),
+                        int(r.get("steps") or 0),
+                        int(r.get("active_ms") or 0),
+                        1 if r.get("cost_unknown") else 0,
+                        float(r.get("created_at") or now),
+                        float(r.get("updated_at") or now),
+                    ),
+                )
+                evs = events_by_run.get(rid) or []
+                if evs:
+                    for ev in evs:
+                        if not isinstance(ev, dict):
+                            continue
+                        d = ev.get("data")
+                        d_json = d if isinstance(d, str) else json.dumps(d or {}, ensure_ascii=False)
+                        self.db.execute(
+                            """INSERT OR IGNORE INTO events (run_id, seq, type, data, ts)
+                               VALUES (?,?,?,?,?)""",
+                            (rid, int(ev.get("seq") or 0), str(ev.get("type") or ""), d_json, float(ev.get("ts") or now)),
+                        )
+            self.db.commit()
+        return "updated" if existing else "inserted"

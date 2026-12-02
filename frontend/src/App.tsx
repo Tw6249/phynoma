@@ -1,13 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, FileDiff, FlaskConical, FolderOpen, FolderSync, GitBranch, Globe, Monitor, Moon, MoreHorizontal, PanelLeft, PanelLeftOpen, PanelRight,
-  PanelRightClose, Pencil, Puzzle, Server, Settings2, SquarePen, SquareTerminal, Sun, Trash2, TriangleAlert, Wallet,
+  ArrowDown, Cpu, FileDiff, FlaskConical, FolderOpen, FolderSync, GitBranch, Globe, MessagesSquare, Monitor, Moon, MoreHorizontal, PanelLeft, PanelLeftOpen, PanelRight,
+  PanelRightClose, Pencil, Play, Puzzle, Server, Settings2, Sparkles, SquarePen, SquareTerminal, Sun, Trash2, TriangleAlert, Wallet, Wifi,
 } from "lucide-react";
 import { api } from "./lib/api";
 import { FALLBACK_CONFIG, loadConfig, normalizeConfig, saveConfig, storageGet, storageSet } from "./lib/config";
+import { ExtensionsProvider, useExtensions } from "./lib/extensions";
 import { getDesktop, getHost, getPlatform, isVscodeHost, MOD_KEY, modKbd, modKeys } from "./lib/desktop";
 import { applyTheme, getThemePref, isDark, onThemeChange, type ThemePref } from "./lib/theme";
-import type { Conversation, ImageAttachment, ModeSpec, RunConfig, RunEvent, RunRow, RunStatus, Workspace } from "./lib/types";
+import type {
+  Conversation, ImageAttachment, LifecycleState, ModeSpec, ProjectConfig, QueuedMessage,
+  RunConfig, RunEvent, RunRow, RunStatus, Workspace,
+} from "./lib/types";
 import { modeIcon } from "./modes/iconMap";
 import { switchModePatch, useModes } from "./modes/useModes";
 import { useHealth, useModels, usePresets, useQuotas } from "./hooks/useMagpie";
@@ -17,6 +21,8 @@ import { RunTurn } from "./components/RunTurn";
 import { Composer } from "./components/Composer";
 import { Welcome } from "./components/Welcome";
 import { FolderDialog, WorkspacePicker } from "./components/WorkspacePicker";
+import { GitHeaderBar } from "./components/GitHeaderBar";
+import { RemoteAuthGate } from "./components/RemoteAuthGate";
 import type { PaletteAction } from "./components/CommandPalette";
 import type { GatewayTab } from "./components/GatewayModal";
 import { useDialog } from "./components/DialogProvider";
@@ -32,6 +38,7 @@ interface CachedConversation {
   conversation: Conversation;
   runs: RunRow[];
   eventsByRun: Record<string, RunEvent[]>;
+  queue: QueuedMessage[];
 }
 
 const CONV_CACHE_LIMIT = 24;
@@ -45,8 +52,17 @@ const LAST_WS_KEY = "studio.lastWorkspace";
 const GAP_FOR_STAMP = 30 * 60; // 两轮之间隔了 30 分钟以上才显示时间
 
 export default function App() {
+  return (
+    <ExtensionsProvider>
+      <AppShell />
+    </ExtensionsProvider>
+  );
+}
+
+function AppShell() {
   const dlg = useDialog();
   const setToast = dlg.toast;
+  const ext = useExtensions();
 
   // ---------- 配置 ----------
   const [config, setConfigState] = useState<RunConfig>(() => loadConfig() ?? FALLBACK_CONFIG);
@@ -58,12 +74,24 @@ export default function App() {
     setPresetName(preset);
     storageSet(PRESET_KEY, preset);
   }, []);
-  const { modes, byId: modesById, pinnedIds, togglePin } = useModes();
+  const { modes, byId: modesById, pinnedIds, togglePin, reload: reloadModes } = useModes();
   const activeModeSpec = modesById.get(config.mode) ?? null;
+
+  // 扩展列表变更时同步刷新模式目录；若当前模式所属扩展被停用/卸载，平滑回退到核心直达模式
+  useEffect(() => {
+    if (!ext.loading) void reloadModes();
+  }, [ext.extensions, ext.loading, reloadModes]);
+
+  useEffect(() => {
+    if (ext.loading || modes.length === 0) return;
+    if (!modes.some((m) => m.id === config.mode)) {
+      setConfig({ ...config, mode: "direct" }, null);
+    }
+  }, [modes, config, ext.loading, setConfig]);
 
   useEffect(() => {
     if (loadConfig()) return;
-    api.defaults().then((d) => setConfig(d, "标准协作")).catch(() => undefined);
+    api.defaults().then((d) => setConfig(d, null)).catch(() => undefined);
   }, [setConfig]);
 
   // ---------- 主题 ----------
@@ -131,11 +159,15 @@ export default function App() {
   const { health, backendDown, refresh: refreshHealth } = useHealth();
   const magpieUp = !!health?.magpie;
   const isBuiltinGateway = health?.gateway_mode === "builtin" || !!health?.magpie?.builtin;
+  const hasReadyExternalEngine = Boolean(
+    health?.claude || health?.codex || health?.engines?.some((e) => e.id !== "builtin" && e.available),
+  );
   const needsProviderSetup = !backendDown && isBuiltinGateway && health?.providers_count === 0;
+  const showSetupBanner = needsProviderSetup && !hasReadyExternalEngine;
   const { quotas, refresh: refreshQuotas } = useQuotas(magpieUp);
   const { models, error: modelsError, reload: reloadModels } = useModels(magpieUp);
   const { presets, reload: reloadPresets } = usePresets();
-  const [gatewayModal, setGatewayModal] = useState<{ open: boolean; tab: GatewayTab; nonce: number; everOpened: boolean }>({ open: false, tab: "models", nonce: 0, everOpened: false });
+  const [gatewayModal, setGatewayModal] = useState<{ open: boolean; tab: GatewayTab; nonce: number; everOpened: boolean }>({ open: false, tab: "engines", nonce: 0, everOpened: false });
   const openGateway = useCallback((tab?: GatewayTab) => {
     setGatewayModal((cur) => ({
       open: true,
@@ -144,11 +176,48 @@ export default function App() {
       everOpened: true,
     }));
   }, []);
+
+  // 桌面端启动静默检查发现新版本时，弹出克制的升级通知
+  useEffect(() => {
+    const desk = getDesktop();
+    if (!desk?.onUpdateState) return;
+    let notifiedVer: string | null = null;
+    return desk.onUpdateState((st) => {
+      if ((st.status === "available" || st.status === "downloaded") && st.latestVersion && st.latestVersion !== notifiedVer) {
+        notifiedVer = st.latestVersion;
+        setToast({
+          message: `发现 Phynoma 新版本 v${st.latestVersion}`,
+          duration: 8000,
+          action: {
+            label: "去更新",
+            onClick: () => openGateway("general"),
+          },
+        });
+      }
+    });
+  }, [openGateway, setToast]);
+  const refreshConversationsRef = useRef<() => Promise<void>>(async () => {});
+  const autoSwitchedExtEngineRef = useRef(false);
+  useEffect(() => {
+    if (autoSwitchedExtEngineRef.current) return;
+    if (!needsProviderSetup || !hasReadyExternalEngine) return;
+    autoSwitchedExtEngineRef.current = true;
+    if (!config.engine || config.engine === "builtin") {
+      const targetEngine = health?.claude ? "claude" : health?.codex ? "codex" : null;
+      if (targetEngine) {
+        setConfig({ ...config, engine: targetEngine, engine_id: null }, null);
+      }
+    }
+  }, [needsProviderSetup, hasReadyExternalEngine, health?.claude, health?.codex, config, setConfig]);
+
   const onGatewayChanged = useCallback(() => {
     void refreshHealth();
     void reloadModels(true);
     void refreshQuotas();
-  }, [refreshHealth, reloadModels, refreshQuotas]);
+    void reloadModes();
+    void ext.refresh();
+    void refreshConversationsRef.current();
+  }, [refreshHealth, reloadModels, refreshQuotas, reloadModes, ext]);
 
   // ---------- 工作区 ----------
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -169,10 +238,14 @@ export default function App() {
     storageSet(LAST_WS_KEY, id);
   };
 
+  // ---------- 远程配对与认证门禁 ----------
+  const [remoteAuthRequired, setRemoteAuthRequired] = useState(false);
+
   // ---------- 会话 ----------
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     const host = getHost();
     if (host?.hostKind === "vscode" && host.viewMode === "sidebar") return false;
+    if (typeof window !== "undefined" && window.innerWidth < 768) return false;
     return storageGet(SIDEBAR_KEY) !== "closed";
   });
   const [sidebarWidth, setSidebarWidthState] = useState(() => {
@@ -193,9 +266,13 @@ export default function App() {
   const [activeId, setActiveId] = useState<string | null>(
     () => /#c=([\w-]+)/.exec(window.location.hash)?.[1] ?? storageGet(ACTIVE_KEY),
   );
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
   const [activeConv, setActiveConv] = useState<Conversation | null>(null);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [eventsByRun, setEventsByRun] = useState<Record<string, RunEvent[]>>({});
+  const [queue, setQueue] = useState<QueuedMessage[]>([]);
+  const [projectConfig, setProjectConfig] = useState<ProjectConfig | null>(null);
   const [loadingConv, setLoadingConv] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, RunStatus>>({});
   const [stopping, setStopping] = useState(false);
@@ -215,14 +292,48 @@ export default function App() {
       /* 后端离线 */
     }
   }, []);
+  refreshConversationsRef.current = refreshConversations;
 
   useEffect(() => {
     void refreshConversations();
   }, [refreshConversations, backendDown]);
 
+  // 监听远程认证 401 事件，以及自动兑换 URL 中的一次性配对码 ?pair=...
+  useEffect(() => {
+    const onAuthReq = () => setRemoteAuthRequired(true);
+    window.addEventListener("studio-remote-auth-required", onAuthReq);
+    const params = new URLSearchParams(window.location.search);
+    const pairToken = params.get("pair");
+    if (pairToken) {
+      const label = /iphone|android|mobile/i.test(navigator.userAgent) ? "我的手机" : "远程浏览器";
+      void api
+        .redeemRemotePair(pairToken, label)
+        .then(() => {
+          try {
+            window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+          } catch {
+            /* ignore */
+          }
+          setRemoteAuthRequired(false);
+          setToast("远程设备配对成功");
+          void refreshHealth();
+          void refreshWorkspaces();
+          void refreshConversations();
+        })
+        .catch((e) => {
+          setToast(e instanceof Error ? e.message : String(e));
+          setRemoteAuthRequired(true);
+        });
+    }
+    return () => window.removeEventListener("studio-remote-auth-required", onAuthReq);
+  }, [refreshConversations, refreshHealth, refreshWorkspaces, setToast]);
+
   const selectConversation = useCallback((id: string | null) => {
     setActiveId(id);
     storageSet(ACTIVE_KEY, id);
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
     if (!isVscodeHost()) {
       try {
         window.history.replaceState(null, "", id ? `#c=${id}` : window.location.pathname);
@@ -268,10 +379,12 @@ export default function App() {
     try {
       const r = await api.conversation(cid, true);
       const evMap = r.events_by_run ?? {};
-      writeConvCache(cid, { conversation: r.conversation, runs: r.runs, eventsByRun: evMap });
+      const q = r.queue ?? [];
+      writeConvCache(cid, { conversation: r.conversation, runs: r.runs, eventsByRun: evMap, queue: q });
       if (my === loadSeq.current) {
         setRuns(r.runs);
         setEventsByRun(evMap);
+        setQueue(q);
         setActiveConv(r.conversation);
         setLoadingConv(false);
       }
@@ -281,6 +394,7 @@ export default function App() {
       if (!silent) {
         setRuns([]);
         setEventsByRun({});
+        setQueue([]);
         setActiveConv(null);
       }
       if (e instanceof Error && "status" in e && (e as { status: number }).status === 404) {
@@ -297,6 +411,7 @@ export default function App() {
       if (cached) {
         setRuns(cached.runs);
         setEventsByRun(cached.eventsByRun);
+        setQueue(cached.queue ?? []);
         setActiveConv(cached.conversation);
         setLoadingConv(false);
         requestAnimationFrame(() => scrollToBottom());
@@ -304,6 +419,7 @@ export default function App() {
       } else {
         setRuns([]);
         setEventsByRun({});
+        setQueue([]);
         setActiveConv(null);
         setLoadingConv(true);
         void loadRuns(activeId, false).then(() => requestAnimationFrame(() => scrollToBottom()));
@@ -312,6 +428,7 @@ export default function App() {
       loadSeq.current++;
       setRuns([]);
       setEventsByRun({});
+      setQueue([]);
       setActiveConv(null);
       setLoadingConv(false);
     }
@@ -321,11 +438,21 @@ export default function App() {
     (rid: string, status: RunStatus) => {
       setStatuses((prev) => {
         if (prev[rid] === status) return prev;
-        if (prev[rid] !== undefined) void refreshConversations(); // 状态变化时刷新侧栏指示
+        if (prev[rid] !== undefined) {
+          void refreshConversations(); // 状态变化时刷新侧栏指示
+          if (status === "completed" || status === "failed" || status === "cancelled") {
+            const cid = activeIdRef.current;
+            if (cid) {
+              window.setTimeout(() => {
+                if (activeIdRef.current === cid) void loadRuns(cid, true);
+              }, 260);
+            }
+          }
+        }
         return { ...prev, [rid]: status };
       });
     },
-    [refreshConversations],
+    [loadRuns, refreshConversations],
   );
 
   // 当前工作区：已有会话用会话绑定的；新会话用上次选择的。
@@ -445,6 +572,101 @@ export default function App() {
     [runningIds],
   );
 
+  const enqueueMessage = useCallback(
+    async (text: string, attachments: string[], images: ImageAttachment[] = []): Promise<boolean> => {
+      try {
+        let cid = activeId;
+        if (!cid) {
+          cid = (await api.createConversation(currentWorkspace?.id ?? null)).id;
+        }
+        const res = await api.enqueueMessage(cid, text, config, currentWorkspace ? attachments : [], images);
+        setQueue(res.queue);
+        if (cid !== activeId) selectConversation(cid);
+        void refreshConversations();
+        return true;
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : String(e));
+        return false;
+      }
+    },
+    [activeId, config, currentWorkspace, refreshConversations, selectConversation, setToast],
+  );
+
+  const steerQueued = useCallback(
+    async (qid: string) => {
+      if (!activeId) return;
+      try {
+        await api.steerQueuedMessage(activeId, qid);
+        await loadRuns(activeId, true);
+        void refreshConversations();
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [activeId, loadRuns, refreshConversations, setToast],
+  );
+
+  const deleteQueued = useCallback(
+    async (qid: string) => {
+      if (!activeId) return;
+      try {
+        const res = await api.deleteQueuedMessage(activeId, qid);
+        setQueue(res.queue);
+        void refreshConversations();
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [activeId, refreshConversations, setToast],
+  );
+
+  const resumeQueue = useCallback(async () => {
+    if (!activeId) return;
+    try {
+      await api.resumeQueue(activeId);
+      await loadRuns(activeId, true);
+      void refreshConversations();
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : String(e));
+    }
+  }, [activeId, loadRuns, refreshConversations, setToast]);
+
+  const handleGoalCommand = useCallback(
+    async (action: "set" | "pause" | "resume" | "clear", criteria?: string) => {
+      try {
+        let cid = activeId;
+        if (!cid) {
+          if (action !== "set") return;
+          cid = (await api.createConversation(currentWorkspace?.id ?? null)).id;
+          selectConversation(cid);
+        }
+        const patch =
+          action === "set"
+            ? { goal_text: (criteria ?? "").trim(), goal_status: "active" as const }
+            : action === "pause"
+              ? { goal_status: "paused" as const }
+              : action === "resume"
+                ? { goal_status: "active" as const }
+                : { goal_text: "", goal_status: "" as const };
+        await api.patchConversation(cid, patch);
+        await loadRuns(cid, true);
+        void refreshConversations();
+        const msg =
+          action === "set"
+            ? "已设定长期目标，每轮执行后将自动验收"
+            : action === "pause"
+              ? "已暂停目标自动验收"
+              : action === "resume"
+                ? "已恢复目标自动验收"
+                : "已清除会话目标";
+        setToast(msg);
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [activeId, currentWorkspace, loadRuns, refreshConversations, selectConversation, setToast],
+  );
+
   const toggleSidebar = useCallback((open: boolean) => {
     setSidebarOpen(open);
     storageSet(SIDEBAR_KEY, open ? "open" : "closed");
@@ -499,6 +721,88 @@ export default function App() {
       void refreshConversations();
     },
     [activeId, refreshConversations, selectConversation],
+  );
+
+  const togglePinConversation = useCallback(
+    async (c: Conversation) => {
+      const next = !c.pinned;
+      try {
+        await api.patchConversation(c.id, { pinned: next });
+        void refreshConversations();
+        if (c.id === activeId) void loadRuns(c.id, true);
+        setToast({
+          message: next ? `已置顶「${c.title}」` : `已取消置顶「${c.title}」`,
+          duration: 5000,
+          action: {
+            label: "撤销",
+            onClick: () => {
+              void api.patchConversation(c.id, { pinned: !next }).then(() => {
+                void refreshConversations();
+                if (c.id === activeIdRef.current) void loadRuns(c.id, true);
+              });
+            },
+          },
+        });
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [activeId, loadRuns, refreshConversations, setToast],
+  );
+
+  const setConversationLifecycle = useCallback(
+    async (c: Conversation, nextState: LifecycleState, snoozeUntil?: number | null) => {
+      const prevState: LifecycleState = c.lifecycle_state ?? "active";
+      const prevSnooze = c.snooze_until ?? null;
+      try {
+        await api.patchConversation(c.id, {
+          lifecycle_state: nextState,
+          snooze_until: nextState === "snoozed" ? (snoozeUntil ?? -1) : null,
+        });
+        void refreshConversations();
+        if (c.id === activeId) void loadRuns(c.id, true);
+        const label =
+          nextState === "settled"
+            ? "已标记完成"
+            : nextState === "snoozed"
+              ? "已延后提醒"
+              : nextState === "archived"
+                ? "已归档（只读锁定）"
+                : "已恢复活跃";
+        setToast({
+          message: `${label}「${c.title}」`,
+          duration: 5000,
+          action: {
+            label: "撤销",
+            onClick: () => {
+              void api
+                .patchConversation(c.id, { lifecycle_state: prevState, snooze_until: prevSnooze })
+                .then(() => {
+                  void refreshConversations();
+                  if (c.id === activeIdRef.current) void loadRuns(c.id, true);
+                });
+            },
+          },
+        });
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [activeId, loadRuns, refreshConversations, setToast],
+  );
+
+  const regenerateTitle = useCallback(
+    async (c: Conversation) => {
+      try {
+        const res = await api.generateTitle(c.id);
+        void refreshConversations();
+        if (c.id === activeId) void loadRuns(c.id, true);
+        setToast(`标题已更新为「${res.title}」`);
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [activeId, loadRuns, refreshConversations, setToast],
   );
 
   const createWorktreeSession = useCallback(
@@ -600,7 +904,9 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [newChat, sidebarOpen, toggleSidebar]);
 
-  const composerDisabled = backendDown || (health != null && !magpieUp) || needsProviderSetup;
+  const usingExternalEngine = config.engine === "codex" || config.engine === "claude" || config.engine === "acp";
+  const composerDisabled = backendDown || (!usingExternalEngine && ((health != null && !magpieUp) || needsProviderSetup));
+  const sentPrompts = useMemo(() => runs.map((r) => r.message).filter(Boolean), [runs]);
   const onToast = useCallback((m: string) => setToast(m), []);
   const seedResearch = useCallback(
     (prompt: string) => {
@@ -681,6 +987,19 @@ export default function App() {
     />
   );
 
+  if (remoteAuthRequired) {
+    return (
+      <RemoteAuthGate
+        onAuthed={() => {
+          setRemoteAuthRequired(false);
+          void refreshHealth();
+          void refreshWorkspaces();
+          void refreshConversations();
+        }}
+      />
+    );
+  }
+
   return (
     <WorkbenchProvider
       workspace={currentWorkspace}
@@ -689,12 +1008,20 @@ export default function App() {
       onToast={onToast}
       onSeedResearch={seedResearch}
     >
-      <div className="studio-shell flex h-full overflow-hidden">
+      <GitAutoRefresh running={runningIds.length > 0} />
+      <div className="studio-shell relative flex h-full overflow-hidden">
+        {sidebarOpen && (
+          <div
+            aria-hidden="true"
+            onClick={() => toggleSidebar(false)}
+            className="sidebar-mobile-backdrop fixed inset-0 z-30 hidden bg-black/35 backdrop-blur-[1px]"
+          />
+        )}
         <div
           ref={sidebarWrapRef}
           aria-hidden={!sidebarOpen || undefined}
           className={cn(
-            "h-full shrink-0",
+            "studio-sidebar-wrap h-full shrink-0",
             !sidebarDragging && "transition-[width,opacity] duration-200 ease-spring",
             sidebarOpen ? "opacity-100" : "overflow-hidden opacity-0",
           )}
@@ -709,6 +1036,9 @@ export default function App() {
             onCreateWorktree={handleCreateWorktree}
             onRename={handleRenameSidebar}
             onDelete={handleDeleteSidebar}
+            onTogglePin={(c) => void togglePinConversation(c)}
+            onSetLifecycle={(c, st, snooze) => void setConversationLifecycle(c, st, snooze)}
+            onRegenerateTitle={(c) => void regenerateTitle(c)}
             onCollapse={handleCollapseSidebar}
             onSearch={handleOpenPalette}
             onOpenGateway={openGateway}
@@ -722,6 +1052,7 @@ export default function App() {
           <ResizeHandle
             orientation="vertical"
             label="拖动调整左侧栏宽度"
+            className="studio-sidebar-resizer"
             onStart={() => {
               sidebarDragStartRef.current = sidebarWrapRef.current?.offsetWidth ?? sidebarWidth;
               sidebarLiveWidthRef.current = sidebarDragStartRef.current;
@@ -763,31 +1094,30 @@ export default function App() {
             </div>
             <div className="app-no-drag ml-auto flex h-full shrink-0 items-center">
               <div className="flex items-center gap-0.5 pr-1.5">
+                {currentWorkspace && (
+                  <div className="hidden items-center sm:flex">
+                    <GitHeaderBar
+                      workspace={currentWorkspace}
+                      conversationId={activeId}
+                      onCreateWorktree={handleCreateWorktree}
+                      onProjectConfigLoaded={setProjectConfig}
+                    />
+                    <span className="mx-1 h-4 w-px bg-line" />
+                  </div>
+                )}
                 {activeConv && (
-                  <Popover
-                    align="right"
-                    className="w-[200px] p-1"
-                    trigger={({ toggle, open }) => (
-                      <IconButton icon={MoreHorizontal} label="会话操作" onClick={toggle} active={open} size={15} />
-                    )}
-                  >
-                    {(close) => (
-                      <>
-                        <MenuItem icon={Pencil} label="重命名" onClick={() => { close(); window.dispatchEvent(new Event("studio-rename")); }} />
-                        <MenuItem icon={Trash2} label="删除会话" danger iconClass="text-red-500"
-                          onClick={async () => {
-                            close();
-                            const ok = await dlg.confirm({
-                              title: `删除会话「${activeConv.title}」？`,
-                              description: "此操作将永久删除该会话及其运行记录，无法恢复。",
-                              confirmLabel: "确认删除",
-                              danger: true,
-                            });
-                            if (ok) void deleteConversation(activeConv.id);
-                          }} />
-                      </>
-                    )}
-                  </Popover>
+                  <HeaderConvMenu
+                    onRegenerateTitle={() => void regenerateTitle(activeConv)}
+                    onDelete={async () => {
+                      const ok = await dlg.confirm({
+                        title: `删除会话「${activeConv.title}」？`,
+                        description: "此操作将永久删除该会话及其运行记录，无法恢复。",
+                        confirmLabel: "确认删除",
+                        danger: true,
+                      });
+                      if (ok) void deleteConversation(activeConv.id);
+                    }}
+                  />
                 )}
                 <WorkbenchButtons />
               </div>
@@ -821,7 +1151,7 @@ export default function App() {
             </div>
           )}
 
-          {needsProviderSetup && (
+          {showSetupBanner && (
             <div className="mx-3 mb-1 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent/[0.06] px-3.5 py-2.5 text-[12.5px] leading-5 text-fg">
               <div className="flex min-w-0 items-center gap-2">
                 <Server size={15} className="shrink-0 text-accent" />
@@ -905,6 +1235,15 @@ export default function App() {
               onConfig={handleComposerConfig}
               onSend={send}
               onSteer={steer}
+              onEnqueue={enqueueMessage}
+              queue={queue}
+              onSteerQueued={steerQueued}
+              onDeleteQueued={deleteQueued}
+              onResumeQueue={resumeQueue}
+              sentPrompts={sentPrompts}
+              conversations={conversations}
+              activeConversation={activeConv}
+              onGoalCommand={handleGoalCommand}
               running={runningIds.length > 0}
               stopping={stopping}
               onStop={handleStop}
@@ -919,6 +1258,7 @@ export default function App() {
               workspace={currentWorkspace}
               seed={seed}
               codexAvailable={!!health?.codex}
+              engines={health?.engines}
               models={models}
               modelsError={modelsError}
               onReloadModels={handleReloadModels}
@@ -960,6 +1300,10 @@ export default function App() {
           newChat={newChat}
           browse={() => void openBrowse()}
           worktree={currentWorkspace?.is_git ? () => void createWorktreeSession(currentWorkspace) : undefined}
+          workspace={currentWorkspace}
+          conversationId={activeId}
+          projectConfig={projectConfig}
+          onToast={onToast}
           config={config}
           setConfig={setConfig}
           modes={modes}
@@ -1042,9 +1386,85 @@ function ConversationTitle({ conv, onRename }: { conv: Conversation; onRename: (
   );
 }
 
-/** 顶栏右侧：改动 / 终端 / 右侧面板，以及相关快捷键 */
+/** 后台运行结束后自动刷新 Git 状态与差异面板 */
+function GitAutoRefresh({ running }: { running: boolean }) {
+  const wb = useWorkbench();
+  const prevRef = useRef(running);
+  useEffect(() => {
+    if (prevRef.current && !running) {
+      wb.bumpGit();
+    }
+    prevRef.current = running;
+  }, [running, wb]);
+  return null;
+}
+
+/** 顶栏会话操作菜单（在 WorkbenchProvider 内以便直接打开侧边提问） */
+function HeaderConvMenu({
+  onRegenerateTitle,
+  onDelete,
+}: {
+  onRegenerateTitle: () => void;
+  onDelete: () => Promise<void>;
+}) {
+  const wb = useWorkbench();
+  const ext = useExtensions();
+  return (
+    <Popover
+      align="right"
+      className="w-[210px] p-1"
+      trigger={({ toggle, open }) => (
+        <IconButton icon={MoreHorizontal} label="会话操作" onClick={toggle} active={open} size={15} />
+      )}
+    >
+      {(close) => (
+        <>
+          {ext.hasPanel("sidechat") && (
+            <MenuItem
+              icon={MessagesSquare}
+              label="侧边提问 (/side)"
+              onClick={() => {
+                close();
+                wb.openSideChat();
+              }}
+            />
+          )}
+          <MenuItem
+            icon={Sparkles}
+            label="AI 重新生成标题"
+            onClick={() => {
+              close();
+              onRegenerateTitle();
+            }}
+          />
+          <MenuItem
+            icon={Pencil}
+            label="重命名"
+            onClick={() => {
+              close();
+              window.dispatchEvent(new Event("studio-rename"));
+            }}
+          />
+          <MenuItem
+            icon={Trash2}
+            label="删除会话"
+            danger
+            iconClass="text-red-500"
+            onClick={async () => {
+              close();
+              await onDelete();
+            }}
+          />
+        </>
+      )}
+    </Popover>
+  );
+}
+
+/** 顶栏右侧：极简核心按钮 + 扩展按需注入（零视觉噪音） */
 function WorkbenchButtons() {
   const wb = useWorkbench();
+  const ext = useExtensions();
   const toggleTerminal = useCallback(() => {
     if (wb.panelOpen && wb.tab === "terminal") wb.setPanelOpen(false);
     else wb.openTerminal();
@@ -1066,20 +1486,25 @@ function WorkbenchButtons() {
   }, [wb, toggleTerminal]);
 
   const on = (t: string) => wb.panelOpen && wb.tab === t;
+  const hasWork = Boolean(wb.workspace || wb.conversationId);
   return (
     <>
-      <IconButton
-        icon={FlaskConical}
-        label="科研假设账本"
-        onClick={() => (on("hypotheses") ? wb.setPanelOpen(false) : wb.openHypotheses())}
-        active={on("hypotheses")}
-        size={16}
-      />
-      <IconButton icon={FileDiff} label="改动" onClick={() => (on("changes") ? wb.setPanelOpen(false) : wb.openChanges())} active={on("changes")} size={16} />
+      {ext.hasHeaderAction("hypotheses") && (
+        <IconButton
+          icon={FlaskConical}
+          label="科研假设账本"
+          onClick={() => (on("hypotheses") ? wb.setPanelOpen(false) : wb.openHypotheses())}
+          active={on("hypotheses")}
+          size={16}
+        />
+      )}
+      {hasWork && (
+        <IconButton icon={FileDiff} label="改动" onClick={() => (on("changes") ? wb.setPanelOpen(false) : wb.openChanges())} active={on("changes")} size={16} />
+      )}
       <IconButton icon={SquareTerminal} label="终端" kbd={modKbd("`")} onClick={toggleTerminal} active={on("terminal")} size={16} />
       <IconButton
         icon={wb.panelOpen ? PanelRightClose : PanelRight}
-        label={wb.panelOpen ? "关闭右侧面板" : "打开右侧面板"}
+        label={wb.panelOpen ? "关闭工作台" : "打开工作台"}
         kbd={modKbd("\\")}
         onClick={() => wb.setPanelOpen(!wb.panelOpen)}
         active={wb.panelOpen}
@@ -1121,6 +1546,10 @@ function PaletteHost(p: {
   newChat: () => void;
   browse: () => void;
   worktree?: () => void;
+  workspace: Workspace | null;
+  conversationId: string | null;
+  projectConfig: ProjectConfig | null;
+  onToast: (msg: string) => void;
   config: RunConfig;
   setConfig: (c: RunConfig) => void;
   modes: ModeSpec[];
@@ -1130,16 +1559,38 @@ function PaletteHost(p: {
   openGateway: (tab?: GatewayTab) => void;
 }) {
   const wb = useWorkbench();
+  const ext = useExtensions();
   const actions = useMemo<PaletteAction[]>(
     () => [
       { id: "new", label: "新聊天", icon: SquarePen, keys: modKeys("⇧", "O"), run: p.newChat },
       { id: "open", label: "打开项目文件夹…", icon: FolderOpen, run: p.browse },
       ...(p.worktree ? [{ id: "worktree", label: "新建隔离 Worktree 会话…", icon: GitBranch, run: p.worktree }] : []),
+      ...(p.workspace && p.projectConfig?.scripts?.length
+        ? p.projectConfig.scripts.map((s) => ({
+            id: `project-script-${s.id}`,
+            label: `项目脚本：${s.name}`,
+            icon: Play,
+            run: () => {
+              if (!p.workspace) return;
+              void api
+                .runWorkspaceScript(p.workspace.id, s.id, p.conversationId)
+                .then((res) => {
+                  wb.attachTerminalStream(res.terminal_id, s.command);
+                  if (res.auto_open_preview && res.preview_url) {
+                    window.setTimeout(() => wb.openBrowser(res.preview_url!), 1200);
+                  }
+                })
+                .catch((e) => p.onToast(e instanceof Error ? e.message : String(e)));
+            },
+          }))
+        : []),
+      { id: "settings-extensions", label: "扩展插件（安装 / 启停官方与自定义扩展）", icon: Puzzle, run: () => p.openGateway("extensions") },
+      { id: "settings-engines", label: "设置：执行引擎（Claude Code / Codex / ACP）", icon: Cpu, run: () => p.openGateway("engines") },
+      ...(ext.hasSettingsTab("remote") ? [{ id: "settings-remote", label: "设置：局域网 / Tailscale 远程访问", icon: Wifi, run: () => p.openGateway("remote") }] : []),
+      ...(ext.hasSettingsTab("sync") ? [{ id: "settings-sync", label: "设置：Vault 多端同步与快照", icon: FolderSync, run: () => p.openGateway("sync") }] : []),
       { id: "settings", label: "打开设置中心", icon: Settings2, keys: modKeys(","), run: () => p.openGateway() },
       { id: "settings-models", label: "设置：模型源（直连 API / 社区插件）", icon: Server, run: () => p.openGateway("models:api") },
-      { id: "settings-plugins", label: "设置：社区插件宿主（OAuth / CLI）", icon: Puzzle, run: () => p.openGateway("models:plugins") },
       { id: "settings-budget", label: "设置：周期预算与实时用量", icon: Wallet, run: () => p.openGateway("budget") },
-      { id: "settings-backup", label: "设置：配置迁移与备份（Magpie）", icon: FolderSync, run: () => p.openGateway("general:backup") },
       ...p.modes
         .filter((m) => m.id !== p.config.mode)
         .map((m) => ({
@@ -1148,7 +1599,8 @@ function PaletteHost(p: {
           icon: modeIcon(m.icon),
           run: () => p.setConfig({ ...p.config, ...switchModePatch(p.config, m) }),
         })),
-      { id: "hypotheses", label: "打开科研假设账本", icon: FlaskConical, run: () => wb.openHypotheses() },
+      ...(ext.hasPanel("sidechat") ? [{ id: "sidechat", label: "打开侧边提问 (/side)", icon: MessagesSquare, run: () => wb.openSideChat() }] : []),
+      ...(ext.hasPanel("hypotheses") ? [{ id: "hypotheses", label: "打开科研假设账本", icon: FlaskConical, run: () => wb.openHypotheses() }] : []),
       { id: "changes", label: "查看改动", icon: FileDiff, run: () => wb.openChanges() },
       { id: "terminal", label: "打开终端", icon: SquareTerminal, keys: modKeys("`"), run: () => wb.openTerminal() },
       { id: "browser", label: "打开内置浏览器", icon: Globe, run: () => { wb.setTab("browser"); wb.setPanelOpen(true); } },
@@ -1158,7 +1610,7 @@ function PaletteHost(p: {
       { id: "dark", label: "外观：深色", icon: Moon, run: () => p.changeTheme("dark") },
       { id: "system", label: "外观：跟随系统", icon: Monitor, run: () => p.changeTheme("system") },
     ],
-    [p, wb],
+    [p, wb, ext],
   );
   return (
     <Suspense fallback={null}>

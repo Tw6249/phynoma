@@ -24,13 +24,26 @@ from pydantic import BaseModel, Field
 from ..core import codex
 from ..core.builtin_gateway import StudioGateway
 from ..core.contracts import ExecutionSpec, ExperimentPlan, Lineup, RoleConfig, RunConfig
+from ..core.engines import claude as claude_engine
+from ..core.engines.registry import (
+    EngineSettings,
+    list_engines,
+    load_engine_settings,
+    save_engine_settings,
+)
+from ..core.extensions import ExtensionManager
 from ..core.magpie_import import magpie_config_dir
 from ..core.plugin_host import PluginHostManager
 from ..core.policy import CommandPolicy, DEFAULT_ALLOW_PREFIXES
+from ..core.sync import SyncManager
 from ..store.db import Store
 from ..workspace.fs import ConflictError, PathError, Workspace, browse, workspace_id
+from ..workspace.project_config import load_project_config
 from ..workspace.worktree import create_worktree, list_worktrees, remove_worktree, worktree_info
+from .extensions_routes import router as extensions_router
 from .gateway_routes import router as gateway_router
+from .git_routes import router as git_router
+from .remote import RemoteAccessManager, is_local_host, router as remote_router
 from .runs import RunManager
 from .terminal import TerminalManager
 
@@ -81,6 +94,7 @@ async def lifespan(app: FastAPI):
     for name, cfg in BUILTIN_PRESETS.items():
         store.put_preset(name, cfg.model_dump(), builtin=True)
     port = int(os.getenv("STUDIO_PORT", 8765))
+    listening_host = os.getenv("STUDIO_HOST", "127.0.0.1")
     plugin_host = PluginHostManager(DATA_DIR)
     gateway = StudioGateway(store, local_root=f"http://127.0.0.1:{port}", plugin_host=plugin_host)
     try:
@@ -89,8 +103,14 @@ async def lifespan(app: FastAPI):
         pass
     manager = RunManager(store, gateway, DATA_DIR / "snapshots")  # type: ignore[arg-type]
     manager.recover()
+    extensions = ExtensionManager(DATA_DIR)
+    extensions.sync_registry(manager.modes)
+    sync_mgr = SyncManager(store, extensions, manager.modes)
     app.state.store, app.state.gateway, app.state.runs, app.state.plugin_host = store, gateway, manager, plugin_host
+    app.state.extensions = extensions
+    app.state.sync = sync_mgr
     app.state.terminals = TerminalManager()
+    app.state.remote = RemoteAccessManager(store, listening_host=listening_host, port=port)
 
     warm_task: asyncio.Task | None = None
     if plugin_host.has_installed_plugins() and plugin_host.node_binary:
@@ -118,22 +138,43 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Phynoma", lifespan=lifespan)
 app.include_router(gateway_router)
+app.include_router(git_router)
+app.include_router(remote_router)
+app.include_router(extensions_router)
 # 刻意不开 CORS：开发时前端经 Vite 代理访问（浏览器看来是同源），生产时由本服务托管。
 # 一旦允许某个源跨域携带 X-Studio-Client，那个源上的任何页面（例如你自己在 5173 端口跑的项目）都能让本服务执行命令。
 
 
 @app.middleware("http")
 async def local_only(request: Request, call_next):
-    """本服务能读写文件、执行命令，只接受本机页面的请求：
-    Host 必须是本机（防 DNS rebinding）；非 GET 请求必须带 X-Studio-Client（迫使跨站请求走 CORS 预检）。"""
-    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
-    if host not in ALLOWED_HOSTS:
-        return JSONResponse({"detail": "只接受本机请求"}, status_code=403)
+    """安全边界中间件：
+    - 默认仅接受本机 Host（127.0.0.1 / localhost），防 DNS rebinding；
+    - 仅当用户显式开启「局域网 / Tailscale 远程访问模式」时，允许远程 Host 访问前端页面与配对兑换，
+      其他 API / 预览请求必须携带已签发的 HttpOnly 远程会话 Cookie 或 Bearer Token；
+    - 所有非 GET 请求一律强制校验 X-Studio-Client（或本地 /v1/ Bearer）防跨站。"""
+    local = is_local_host(request.headers.get("host"))
+    path = request.url.path
+    if not local:
+        remote_mgr: RemoteAccessManager | None = getattr(request.app.state, "remote", None)
+        if not remote_mgr or not remote_mgr.settings().enabled:
+            return JSONResponse({"detail": "只接受本机请求"}, status_code=403)
+        # 远程模式下：允许 SPA 静态页与配对兑换接口，其余 /api/* 与 /preview/* 严格鉴权
+        is_public_remote = (
+            path == "/api/remote/redeem"
+            or (request.method in ("GET", "HEAD") and not path.startswith(("/api/", "/v1/", "/preview/")))
+        )
+        if not is_public_remote:
+            sess = remote_mgr.authenticate(request)
+            if sess is None:
+                return JSONResponse(
+                    {"detail": "需要远程配对授权，请在主机生成配对链接访问", "code": "remote_auth_required"},
+                    status_code=401,
+                )
     if request.method not in ("GET", "HEAD", "OPTIONS"):
-        is_v1 = request.url.path.startswith("/v1/")
+        is_v1 = path.startswith("/v1/")
         gw_obj = getattr(request.app.state, "gateway", None)
         auth = request.headers.get("authorization") or ""
-        valid_local_bearer = bool(is_v1 and gw_obj and auth == f"Bearer {gw_obj.local_token}")
+        valid_local_bearer = bool(local and is_v1 and gw_obj and auth == f"Bearer {gw_obj.local_token}")
         if request.headers.get("x-studio-client") != "1" and not valid_local_bearer:
             return JSONResponse({"detail": "缺少 X-Studio-Client 请求头"}, status_code=403)
     return await call_next(request)
@@ -197,13 +238,40 @@ async def health(request: Request):
     cfg = gw.get_config()
     enabled_providers = sum(1 for p in cfg.providers if p.enabled)
     ph = getattr(request.app.state, "plugin_host", None)
+    eng_settings = load_engine_settings(S(request))
+    engines_info = list_engines(eng_settings)
+    remote_mgr: RemoteAccessManager | None = getattr(request.app.state, "remote", None)
+    ext_mgr: ExtensionManager | None = getattr(request.app.state, "extensions", None)
     return {"ok": True, "magpie": hello, "gateway": gw.root, "gateway_mode": gw.mode,
             "providers_count": enabled_providers, "groups_count": len(cfg.groups),
             "local_magpie_detected": (magpie_config_dir() / "providers.json").is_file(),
             "local_magpie_plugins_detected": bool(ph and ph.local_magpie_plugins_info().get("found")),
             "plugin": gw.plugin_connected, "key_source": gw.key_source, "key_limit": key_limit,
             "api_version": API_VERSION, "started_at": STARTED_AT, "stale": code_mtime() > STARTED_AT + 1,
-            "pid": os.getpid(), "codex": codex.available()}
+            "pid": os.getpid(), "codex": codex.available(),
+            "claude": claude_engine.available(eng_settings.claude_binary or None),
+            "engines": engines_info,
+            "extensions_enabled": sorted(ext_mgr.enabled_ids()) if ext_mgr else [],
+            "remote_enabled": bool(remote_mgr and remote_mgr.settings().enabled),
+            "listening_host": remote_mgr.listening_host if remote_mgr else "127.0.0.1"}
+
+
+@app.get("/api/engines")
+async def get_engines(request: Request):
+    cfg = load_engine_settings(S(request))
+    return {"engines": list_engines(cfg), "settings": cfg.model_dump()}
+
+
+@app.get("/api/settings/engines")
+async def get_engine_settings(request: Request):
+    cfg = load_engine_settings(S(request))
+    return {"settings": cfg.model_dump(), "engines": list_engines(cfg)}
+
+
+@app.put("/api/settings/engines")
+async def put_engine_settings(body: EngineSettings, request: Request):
+    saved = save_engine_settings(S(request), body)
+    return {"settings": saved, "engines": list_engines(body)}
 
 
 @app.get("/api/models")
@@ -237,13 +305,38 @@ async def quotas(request: Request):
 # ---------- 预设 ----------
 
 @app.get("/api/defaults")
-async def defaults():
-    return RunConfig().model_dump()
+async def defaults(request: Request):
+    gw = G(request)
+    cfg_gw = gw.get_config()
+    enabled_providers = sum(1 for p in cfg_gw.providers if p.enabled)
+    eng_settings = load_engine_settings(S(request))
+    default_engine: Literal["builtin", "codex", "claude", "acp"] = "builtin"
+    if enabled_providers == 0:
+        if claude_engine.available(eng_settings.claude_binary or None):
+            default_engine = "claude"
+        elif codex.available():
+            default_engine = "codex"
+    return RunConfig(mode="direct", engine=default_engine).model_dump()
 
 
 @app.get("/api/modes")
-async def list_modes(request: Request):
-    return {"modes": [spec.model_dump() for spec in R(request).modes.list_specs()]}
+async def list_modes(request: Request, enabled_only: bool = False):
+    ext_mgr: ExtensionManager | None = getattr(request.app.state, "extensions", None)
+    ownership = ext_mgr.mode_ownership() if ext_mgr else {}
+    out = []
+    for spec in R(request).modes.list_specs():
+        d = spec.model_dump()
+        if spec.id in ownership:
+            ext_id, is_on = ownership[spec.id]
+            d["extension_id"] = ext_id
+            d["enabled"] = is_on
+        else:
+            d["extension_id"] = None
+            d["enabled"] = True
+        if enabled_only and not d["enabled"]:
+            continue
+        out.append(d)
+    return {"modes": out}
 
 
 @app.get("/api/presets")
@@ -272,8 +365,17 @@ async def delete_preset(name: str, request: Request):
 # ---------- 会话 ----------
 
 @app.get("/api/conversations")
-async def conversations(request: Request):
-    return {"conversations": [_conv_public(c) for c in S(request).list_conversations()]}
+async def conversations(request: Request, include_archived: bool = True):
+    rows = S(request).list_conversations()
+    if not include_archived:
+        rows = [c for c in rows if (c.get("lifecycle_state") or "active") != "archived"]
+    return {"conversations": [_conv_public(c) for c in rows]}
+
+
+@app.get("/api/conversations/search")
+async def search_conversations(request: Request, q: str = "", include_archived: bool = False, limit: int = 30):
+    rows = S(request).search_conversations(q, include_archived=include_archived, limit=max(1, min(limit, 100)))
+    return {"conversations": [_conv_public(c) for c in rows]}
 
 
 class NewConversation(BaseModel):
@@ -295,7 +397,12 @@ async def get_conversation(cid: str, request: Request, include_events: bool = Fa
     if not conv:
         raise HTTPException(404, "会话不存在")
     runs = S(request).runs_of(cid)
-    out: dict = {"conversation": _conv_public(conv), "runs": [_run_public(r) for r in runs]}
+    out: dict = {
+        "conversation": _conv_public(conv),
+        "runs": [_run_public(r) for r in runs],
+        "queue": S(request).list_queue(cid),
+        "side_chats": [_conv_public(sc) for sc in S(request).list_side_chats(cid)],
+    }
     if include_events and runs:
         out["events_by_run"] = S(request).events_for_runs([r["id"] for r in runs], compact=True)
     elif include_events:
@@ -306,12 +413,18 @@ async def get_conversation(cid: str, request: Request, include_events: bool = Fa
 class PatchConversation(BaseModel):
     title: str | None = Field(default=None, min_length=1)
     workspace: str | None = None     # 工作区 id；"" 表示解除绑定
+    pinned: bool | None = None
+    lifecycle_state: Literal["active", "settled", "snoozed", "archived"] | None = None
+    snooze_until: float | None = None
+    goal_text: str | None = None
+    goal_status: Literal["active", "paused", "completed", ""] | None = None
 
 
 @app.patch("/api/conversations/{cid}")
 async def patch_conversation(cid: str, body: PatchConversation, request: Request):
     store = S(request)
-    if not store.get_conversation(cid):
+    conv = store.get_conversation(cid)
+    if not conv:
         raise HTTPException(404, "会话不存在")
     if body.title is not None:
         store.rename_conversation(cid, body.title)
@@ -320,7 +433,211 @@ async def patch_conversation(cid: str, body: PatchConversation, request: Request
         store.set_conversation_workspace(cid, path)
         if path:
             store.touch_workspace(path)
-    return {"ok": True}
+    if body.pinned is not None:
+        store.set_conversation_pinned(cid, body.pinned)
+    settle_stopped: list[str] = []
+    settle_scripts: list[str] = []
+    if body.lifecycle_state is not None:
+        store.set_conversation_lifecycle(cid, body.lifecycle_state, snooze_until=body.snooze_until)
+        if body.lifecycle_state == "settled":
+            ws_path = conv.get("workspace")
+            ws_id_str = workspace_id(ws_path) if ws_path else None
+            settle_stopped = T(request).stop_for_settle(workspace_id=ws_id_str, conversation_id=cid)
+            # 若该会话绑定了独立 Worktree，触发 phynoma.json / t3.json 中声明的 runOnSettle 清理脚本
+            if ws_path:
+                try:
+                    w = Workspace(ws_path)
+                    if worktree_info(w.root).get("is_worktree"):
+                        pcfg = load_project_config(w.root)
+                        for sc in pcfg.scripts:
+                            if sc.runOnSettle:
+                                tid = T(request).start(
+                                    w, sc.command,
+                                    workspace_id=ws_id_str or "",
+                                    conversation_id=cid,
+                                    script_id=sc.id,
+                                    script_name=sc.name,
+                                )
+                                settle_scripts.append(tid)
+                except (PathError, OSError):
+                    pass
+    if body.goal_text is not None or body.goal_status is not None:
+        next_text = body.goal_text if body.goal_text is not None else conv.get("goal_text")
+        if body.goal_status == "":
+            store.set_conversation_goal(cid, None, None)
+        else:
+            next_status = body.goal_status if body.goal_status is not None else (conv.get("goal_status") or ("active" if next_text else None))
+            store.set_conversation_goal(cid, next_text or None, next_status if next_text else None)
+    updated = store.get_conversation(cid)
+    return {
+        "ok": True,
+        "conversation": _conv_public(updated) if updated else None,
+        "stopped_terminals": settle_stopped,
+        "settle_scripts": settle_scripts,
+    }
+
+
+@app.post("/api/conversations/{cid}/generate-title")
+async def generate_conversation_title(cid: str, request: Request):
+    """用模型为会话生成精炼标题（4-18 字）。"""
+    store = S(request)
+    conv = store.get_conversation(cid)
+    if not conv:
+        raise HTTPException(404, "会话不存在")
+    runs = store.runs_of(cid)
+    if not runs:
+        return {"title": conv["title"]}
+    snippet_lines = []
+    for r in runs[:3]:
+        snippet_lines.append(f"用户：{str(r.get('message') or '')[:400]}")
+        if r.get("final_output"):
+            snippet_lines.append(f"回复：{str(r.get('final_output') or '')[:400]}")
+    gw = G(request)
+    model = ""
+    try:
+        ms = await gw.models()
+        if ms:
+            model = ms[0]["id"]
+    except Exception:
+        model = ""
+    if not model:
+        model = "group/executor"
+    try:
+        res = await gw.complete(
+            model,
+            [
+                {
+                    "role": "system",
+                    "content": "为下面的编程/研究对话生成一个极简精准的标题（中文不超过 18 字，英文不超过 6 个词；不要引号、标点或前缀）。只输出标题本身。",
+                },
+                {"role": "user", "content": "\n".join(snippet_lines)},
+            ],
+            max_tokens=40,
+        )
+        raw_title = (res.content or "").strip().splitlines()[0].strip(" \"'《》「」`")
+        title = raw_title[:40] if raw_title else conv["title"]
+    except Exception:
+        title = str(runs[0].get("message") or conv["title"]).strip().splitlines()[0][:36]
+    store.rename_conversation(cid, title)
+    return {"title": title}
+
+
+class CreateSideChatBody(BaseModel):
+    title: str | None = None
+    question: str | None = None
+    config: RunConfig | None = None
+
+
+@app.get("/api/conversations/{cid}/side-chats")
+async def list_side_chats(cid: str, request: Request):
+    if not S(request).get_conversation(cid):
+        raise HTTPException(404, "会话不存在")
+    return {"side_chats": [_conv_public(c) for c in S(request).list_side_chats(cid)]}
+
+
+@app.post("/api/conversations/{cid}/side-chats")
+async def create_side_chat(cid: str, body: CreateSideChatBody, request: Request):
+    """在当前会话下开启一个侧边提问（Side Chat），继承工作区并以只读快照共享主线程上下文。"""
+    store = S(request)
+    parent = store.get_conversation(cid)
+    if not parent:
+        raise HTTPException(404, "主会话不存在")
+    title = (body.title or (body.question.strip().splitlines()[0][:36] if body.question else "侧边提问")).strip() or "侧边提问"
+    sc = store.create_conversation(title, parent.get("workspace"), side_parent_id=cid)
+    run_id = None
+    if body.question and body.question.strip():
+        cfg = body.config or RunConfig(mode="direct")
+        run = R(request).start(sc["id"], body.question.strip(), cfg)
+        run_id = run["id"]
+    return {"side_chat": _conv_public(sc), "run_id": run_id}
+
+
+# ---------- 消息队列（Prompt Queue） ----------
+
+class EnqueueBody(BaseModel):
+    message: str = Field(min_length=1)
+    config: RunConfig = RunConfig()
+    attachments: list[str] = []
+    images: list[dict] = []
+
+
+@app.get("/api/conversations/{cid}/queue")
+async def list_queue(cid: str, request: Request):
+    if not S(request).get_conversation(cid):
+        raise HTTPException(404, "会话不存在")
+    return {"queue": S(request).list_queue(cid)}
+
+
+@app.post("/api/conversations/{cid}/queue")
+async def enqueue_message(cid: str, body: EnqueueBody, request: Request):
+    store = S(request)
+    conv = store.get_conversation(cid)
+    if not conv:
+        raise HTTPException(404, "会话不存在")
+    if (conv.get("lifecycle_state") or "active") == "archived":
+        raise HTTPException(409, "该会话已归档，请先取消归档后再加入队列")
+    attachments: list[str] = []
+    if body.attachments:
+        if not conv.get("workspace"):
+            raise HTTPException(400, "会话没有绑定工作区，不能引用文件")
+        ws = Workspace(conv["workspace"])
+        try:
+            attachments = list(dict.fromkeys(ws.rel(ws.resolve(p)) for p in body.attachments))[:20]
+        except PathError as e:
+            raise HTTPException(400, str(e))
+    images = [img for img in body.images[:6] if isinstance(img, dict) and (img.get("data_url") or img.get("url"))]
+    item = store.enqueue_message(cid, body.message, body.config.model_dump(), attachments, images)
+    return {"item": item, "queue": store.list_queue(cid)}
+
+
+class UpdateQueueBody(BaseModel):
+    message: str = Field(min_length=1)
+
+
+@app.patch("/api/conversations/{cid}/queue/{qid}")
+async def update_queue_item(cid: str, qid: str, body: UpdateQueueBody, request: Request):
+    store = S(request)
+    item = store.get_queued_message(qid)
+    if not item or item["conversation_id"] != cid:
+        raise HTTPException(404, "队列消息不存在")
+    updated = store.update_queued_message(qid, message=body.message)
+    return {"item": updated, "queue": store.list_queue(cid)}
+
+
+@app.delete("/api/conversations/{cid}/queue/{qid}")
+async def delete_queue_item(cid: str, qid: str, request: Request):
+    store = S(request)
+    item = store.get_queued_message(qid)
+    if not item or item["conversation_id"] != cid:
+        raise HTTPException(404, "队列消息不存在")
+    store.delete_queued_message(qid)
+    return {"ok": True, "queue": store.list_queue(cid)}
+
+
+@app.post("/api/conversations/{cid}/queue/{qid}/steer")
+async def steer_queued_item(cid: str, qid: str, request: Request):
+    """立即插话发送某条排队消息：运行中则作为 Steer 注入，空闲则直接启动运行。"""
+    store = S(request)
+    item = store.get_queued_message(qid)
+    if not item or item["conversation_id"] != cid:
+        raise HTTPException(404, "队列消息不存在")
+    mgr = R(request)
+    active_rid = mgr.active_run_of(cid)
+    store.delete_queued_message(qid)
+    if active_rid:
+        mgr.steer(active_rid, item["message"])
+        return {"action": "steered", "run_id": active_rid, "queue": store.list_queue(cid)}
+    cfg = RunConfig.model_validate(item["config"])
+    run = mgr.start(cid, item["message"], cfg, item.get("attachments") or [], images=item.get("images") or [])
+    return {"action": "started", "run_id": run["id"], "queue": store.list_queue(cid)}
+
+
+@app.post("/api/conversations/{cid}/queue/resume")
+async def resume_queue(cid: str, request: Request):
+    if not S(request).get_conversation(cid):
+        raise HTTPException(404, "会话不存在")
+    run = R(request).drain_next_queued(cid)
+    return {"started": bool(run), "run_id": run["id"] if run else None, "queue": S(request).list_queue(cid)}
 
 
 @app.delete("/api/conversations/{cid}")
@@ -425,6 +742,8 @@ async def start_run(cid: str, body: StartRun, request: Request):
         run = R(request).start(cid, body.message, body.config, attachments, images=images)
     except KeyError as e:
         raise HTTPException(400, str(e))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
     return {"run_id": run["id"]}
 
 
@@ -841,7 +1160,74 @@ async def new_worktree(ws_id: str, body: CreateWorktreeBody, request: Request):
     if body.create_conversation:
         title = f"Worktree · {wt['branch']}"
         conv = _conv_public(store.create_conversation(title, wt["path"]))
-    return {"workspace": _ws_obj(wt["path"]), "branch": wt["branch"], "conversation": conv}
+    # 执行 phynoma.json / t3.json 中声明的 runOnWorktreeCreate 初始化脚本
+    setup_terminals: list[dict] = []
+    try:
+        wt_ws = Workspace(wt["path"])
+        pcfg = load_project_config(wt_ws.root)
+        wt_ws_id = workspace_id(wt["path"])
+        for sc in pcfg.scripts:
+            if not sc.runOnWorktreeCreate:
+                continue
+            tid = T(request).start(
+                wt_ws,
+                sc.command,
+                workspace_id=wt_ws_id,
+                conversation_id=conv["id"] if conv else None,
+                script_id=sc.id,
+                script_name=sc.name,
+                stop_on_settle=sc.stopOnSettle,
+            )
+            if not sc.async_run:
+                await T(request).wait(tid, timeout=180.0)
+            setup_terminals.append({"id": tid, "script_id": sc.id, "name": sc.name, "async": sc.async_run})
+    except (PathError, OSError):
+        pass
+    return {
+        "workspace": _ws_obj(wt["path"]),
+        "branch": wt["branch"],
+        "conversation": conv,
+        "setup_terminals": setup_terminals,
+    }
+
+
+@app.get("/api/workspaces/{ws_id}/config")
+async def get_workspace_config(ws_id: str, request: Request):
+    """读取项目根目录的 phynoma.json（优先）或 t3.json 配置及运行中的脚本终端。"""
+    ws = WS(request, ws_id)
+    pcfg = load_project_config(ws.root)
+    return {
+        **pcfg.to_public(),
+        "running_terminals": T(request).list_running(ws_id),
+    }
+
+
+class RunScriptBody(BaseModel):
+    conversation_id: str | None = None
+
+
+@app.post("/api/workspaces/{ws_id}/scripts/{script_id}/run")
+async def run_workspace_script(ws_id: str, script_id: str, body: RunScriptBody, request: Request):
+    ws = WS(request, ws_id)
+    pcfg = load_project_config(ws.root)
+    sc = next((s for s in pcfg.scripts if s.id == script_id), None)
+    if sc is None:
+        raise HTTPException(404, f"未找到项目动作脚本：{script_id}")
+    tid = T(request).start(
+        ws,
+        sc.command,
+        workspace_id=ws_id,
+        conversation_id=body.conversation_id,
+        script_id=sc.id,
+        script_name=sc.name,
+        stop_on_settle=sc.stopOnSettle,
+    )
+    return {
+        "terminal_id": tid,
+        "script": sc.to_public(),
+        "preview_url": sc.previewUrl,
+        "auto_open_preview": bool(sc.autoOpenPreview and sc.previewUrl),
+    }
 
 
 class DeleteWorktreeBody(BaseModel):
@@ -938,7 +1324,8 @@ class RunCommand(BaseModel):
 
 @app.post("/api/terminal")
 async def terminal_start(body: RunCommand, request: Request):
-    return {"id": T(request).start(WS(request, body.ws), body.command)}
+    ws = WS(request, body.ws)
+    return {"id": T(request).start(ws, body.command, workspace_id=body.ws)}
 
 
 @app.get("/api/terminal/{tid}/events")
@@ -987,11 +1374,25 @@ if DIST.exists():
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=int(os.getenv("STUDIO_PORT", 8765)))
+    p.add_argument("--host", type=str, default=os.getenv("STUDIO_HOST", ""))
+    p.add_argument("--remote", action="store_true", help="绑定 0.0.0.0 以启用局域网/Tailscale 远程配对访问")
     p.add_argument("--reload", action="store_true")
     a = p.parse_args()
+    host = a.host.strip()
+    if a.remote:
+        host = "0.0.0.0"
+    elif not host:
+        # 若用户在设置中开启了远程托管模式，下次启动自动绑定 0.0.0.0；否则默认纯本机 127.0.0.1
+        try:
+            st = Store(DATA_DIR / "studio.db")
+            rcfg = st.get_setting("remote_access") or {}
+            host = "0.0.0.0" if isinstance(rcfg, dict) and rcfg.get("enabled") else "127.0.0.1"
+        except Exception:
+            host = "127.0.0.1"
     os.environ["STUDIO_PORT"] = str(a.port)
+    os.environ["STUDIO_HOST"] = host
     logging.basicConfig(level=logging.INFO)
-    uvicorn.run("studio.api.server:app", host="127.0.0.1", port=a.port, reload=a.reload)
+    uvicorn.run("studio.api.server:app", host=host, port=a.port, reload=a.reload)
 
 
 if __name__ == "__main__":

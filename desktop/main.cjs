@@ -5,6 +5,7 @@ const fs = require("fs");
 const http = require("http");
 const os = require("os");
 const path = require("path");
+const { createUpdater } = require("./updater.cjs");
 
 const IS_WIN = process.platform === "win32";
 const IS_MAC = process.platform === "darwin";
@@ -39,6 +40,30 @@ let ownedBackend = false;
 let isQuitting = false;
 let lastBackendError = "";
 let loadingInFlight = null;
+let updater = null;
+
+function ensureUpdater() {
+  if (updater) return updater;
+  updater = createUpdater({
+    currentVersion: app.getVersion(),
+    updatesDir: path.join(DATA_DIR, "updates"),
+    onStateChange: (next) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("studio:update-state", next);
+      }
+    },
+    stopBackend: () => {
+      stopOwnedBackend();
+    },
+    quitApp: () => {
+      isQuitting = true;
+      app.quit();
+    },
+    openPath: (p) => shell.openPath(p),
+    showItemInFolder: (p) => shell.showItemInFolder(p),
+  });
+  return updater;
+}
 
 function augmentedEnv() {
   const env = { ...process.env, PYTHONUTF8: "1", STUDIO_DATA: DATA_DIR, STUDIO_FRONTEND_DIST: FRONTEND_DIST };
@@ -552,6 +577,12 @@ function registerIpc() {
       await loadIntoWindow(mainWindow);
     }
   });
+
+  ipcMain.handle("studio:update-state", () => ensureUpdater().getState());
+  ipcMain.handle("studio:update-check", () => ensureUpdater().checkForUpdates({ silent: false }));
+  ipcMain.handle("studio:update-download", () => ensureUpdater().downloadUpdate());
+  ipcMain.handle("studio:update-cancel", () => ensureUpdater().cancelDownload());
+  ipcMain.handle("studio:update-install", () => ensureUpdater().installUpdate());
 }
 
 function escapeHtml(text) {
@@ -663,6 +694,11 @@ if (!gotLock) {
     registerIpc();
     const win = createWindow();
     await loadIntoWindow(win);
+    if (app.isPackaged || process.env.PHYNOMA_CHECK_UPDATES === "1") {
+      setTimeout(() => {
+        ensureUpdater().checkForUpdates({ silent: true }).catch(() => {});
+      }, 6000);
+    }
   });
 
   app.on("activate", async () => {

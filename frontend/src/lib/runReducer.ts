@@ -119,6 +119,22 @@ export interface RunTotals {
   cost_unknown: boolean;
 }
 
+export interface EngineHandoffInfo {
+  fromEngine: string;
+  toEngine: string;
+  turns: number;
+  ts: number;
+}
+
+export interface GoalProgressInfo {
+  iteration: number;
+  maxIterations: number;
+  goal: string;
+  status: string;
+  reason?: string;
+  ts: number;
+}
+
 export interface RunState {
   lastSeq: number;
   firstTs: number | null;
@@ -147,6 +163,8 @@ export interface RunState {
   questions: QuestionPrompt[];
   compactions: CompactionInfo[];
   steerings: SteeringNote[];
+  engineHandoff: EngineHandoffInfo | null;
+  goalProgress: GoalProgressInfo[];
 }
 
 export function initialRunState(status: RunStatus = "running"): RunState {
@@ -156,6 +174,7 @@ export function initialRunState(status: RunStatus = "running"): RunState {
     researchVerdict: null, savedHypothesis: null,
     awaiting: null, status, finalOutput: null, error: null, budget: null, totals: null, files: [], runCost: 0,
     changes: null, touched: [], reverted: false, questions: [], compactions: [], steerings: [],
+    engineHandoff: null, goalProgress: [],
   };
 }
 
@@ -426,6 +445,31 @@ export function applyEvent(state: RunState, ev: RunEvent): RunState {
       return {
         ...s,
         steerings: [...s.steerings, { message: d.message ?? "", ts: ev.ts, stepId: d.step_id || undefined, kind: d.kind || undefined }],
+      };
+    case "engine_handoff":
+      return {
+        ...s,
+        engineHandoff: {
+          fromEngine: String(d.from_engine ?? ""),
+          toEngine: String(d.to_engine ?? ""),
+          turns: Number(d.turns ?? 0),
+          ts: ev.ts,
+        },
+      };
+    case "goal_progress":
+      return {
+        ...s,
+        goalProgress: [
+          ...s.goalProgress,
+          {
+            iteration: Number(d.iteration ?? 1),
+            maxIterations: Number(d.max_iterations ?? 5),
+            goal: String(d.goal ?? ""),
+            status: String(d.status ?? "running"),
+            reason: d.reason ? String(d.reason) : undefined,
+            ts: ev.ts,
+          },
+        ],
       };
     case "verification": {
       const i = lastIndexOf(s.steps, "verifier");

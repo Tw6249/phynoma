@@ -283,14 +283,14 @@ export function switchModePatch(config: RunConfig, spec: ModeSpec): Partial<RunC
 }
 
 export function useModes() {
-  const [modes, setModes] = useState<ModeSpec[]>(FALLBACK_MODES);
+  const [allModes, setAllModes] = useState<ModeSpec[]>(FALLBACK_MODES);
   const [pinnedIds, setPinnedIds] = useState<string[]>(loadPinned);
 
   const reload = useCallback(async () => {
     try {
       const res = await api.modes();
       if (Array.isArray(res.modes) && res.modes.length > 0) {
-        setModes(res.modes);
+        setAllModes(res.modes);
       }
     } catch {
       /* 后端未就绪时保持本地兜底目录 */
@@ -301,7 +301,15 @@ export function useModes() {
     void reload();
   }, [reload]);
 
-  const byId = useMemo(() => new Map(modes.map((m) => [m.id, m])), [modes]);
+  // 仅向选择器暴露“核心模式（direct/plan）+ 已启用扩展贡献的模式”，并把 direct / plan 排在最前
+  const modes = useMemo(() => {
+    const enabled = allModes.filter((m) => m.enabled !== false);
+    const rank = (id: string) => (id === "direct" ? 0 : id === "plan" ? 1 : 2);
+    return [...enabled].sort((a, b) => rank(a.id) - rank(b.id) || a.order - b.order);
+  }, [allModes]);
+
+  // byId 保留全部已注册模式，便于历史对话即便关闭了扩展也能正确显示当年的模式名与图标
+  const byId = useMemo(() => new Map(allModes.map((m) => [m.id, m])), [allModes]);
 
   const togglePin = useCallback((id: string) => {
     setPinnedIds((prev) => {
@@ -311,5 +319,5 @@ export function useModes() {
     });
   }, []);
 
-  return { modes, byId, pinnedIds, togglePin, reload };
+  return { modes, allModes, byId, pinnedIds, togglePin, reload };
 }

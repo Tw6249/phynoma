@@ -14,9 +14,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import codex, roles
+from .engines import acp as acp_engine
+from .engines import claude as claude_engine
+from .engines.base import EngineError, build_portable_handoff
+from .engines.registry import EngineSettings, find_acp_agent
 from .contracts import (
     ExecutionSpec,
     ExperimentPlan,
@@ -74,6 +78,12 @@ class RunContext:
     picked: dict = field(default_factory=dict)      # step_id → 路由组实际命中的模型
     instructions: str = ""                          # 工作区的 AGENTS.md（项目约定）
     codex_thread: str | None = None                 # Codex 执行器的会话 id（续接用）
+    claude_session: str | None = None               # Claude Code CLI 会话 id（续接用）
+    acp_session: str | None = None                  # ACP 代理会话 id（续接用）
+    previous_engine: str | None = None              # 上一轮实际使用的执行引擎标识（用于判断是否触发便携交接）
+    engine_settings: EngineSettings | None = None   # Claude / ACP 引擎配置
+    goal_criteria: str | None = None                # /goal 持续目标验收标准
+    goal_met: bool = False                          # /goal 是否已在本轮达成
     steering: asyncio.Queue[str] | None = None      # 运行中途的用户纠偏消息队列
     steering_event: asyncio.Event = field(default_factory=asyncio.Event)  # 有新纠偏消息到达时立即唤醒
     moderator_notes: list[str] = field(default_factory=list)              # 本次运行累积的主导者插话纠偏
@@ -697,6 +707,146 @@ def _use_codex(ctx: RunContext) -> bool:
     return ctx.config.engine == "codex"
 
 
+def _engine_key(cfg: RunConfig) -> str:
+    if cfg.engine == "acp":
+        aid = (cfg.engine_id or "").removeprefix("acp:").strip()
+        return f"acp:{aid}" if aid else "acp"
+    return cfg.engine
+
+
+def _use_external_engine(ctx: RunContext) -> bool:
+    return ctx.config.engine in ("codex", "claude", "acp")
+
+
+def _external_engine_label(ctx: RunContext) -> str:
+    if ctx.config.engine == "codex":
+        return "Codex"
+    if ctx.config.engine == "claude":
+        return "Claude Code"
+    if ctx.config.engine == "acp":
+        ag = find_acp_agent(ctx.engine_settings or EngineSettings(), ctx.config.engine_id)
+        return ag.name if ag else "ACP"
+    return "内置"
+
+
+async def _claude_step(ctx: RunContext, role: Role, prompt: str, label: str) -> str:
+    """把步骤交给本机 Claude Code CLI，翻译流式事件、统计用量与改动快照。"""
+    tb = ctx.toolbox
+    if not tb or not tb.workspace:
+        raise claude_engine.ClaudeCodeError("Claude Code 执行器需要先在左上角选择工作区（项目文件夹）")
+    ws = tb.workspace
+    step_id, rc, t0, watcher = await _begin(ctx, role, None, label)
+    if tb.tracker and ctx.config.permission != "read_only":
+        await asyncio.to_thread(tb.tracker.begin_snapshot)
+    settings = ctx.engine_settings or EngineSettings()
+    try:
+        res = await claude_engine.run_claude_step(
+            workspace=ws.root,
+            prompt=prompt,
+            model=rc.model,
+            permission=ctx.config.permission,
+            resume_session=ctx.claude_session,
+            step_id=step_id,
+            role=role,
+            emit=ctx.emit,
+            cancel=ctx.cancel,
+            binary_override=settings.claude_binary or None,
+            config_dir=settings.claude_config_dir or None,
+            env_overrides=settings.claude_env or None,
+            extra_args=settings.claude_extra_args or None,
+        )
+        if ctx.cancel.is_set():
+            raise Cancelled()
+    except BaseException:
+        watcher.cancel()
+        raise
+    if res.thread_id:
+        ctx.claude_session = res.thread_id
+    watcher.cancel()
+    target = ctx.parent or ctx
+    cost = res.cost_usd
+    if cost is None:
+        cost = await ctx.gateway.cost(rc.model, res.usage)
+    if cost is None:
+        target.cost_unknown = True
+        ctx.cost_unknown = True
+    target.spent_usd += cost or 0.0
+    target.tokens += res.usage.total
+    if target is not ctx:
+        ctx.spent_usd += cost or 0.0
+        ctx.tokens += res.usage.total
+    await ctx.emit("step_end", {
+        "step_id": step_id, "role": role, "model": rc.model, "usage": res.usage.as_dict(),
+        "cost_usd": cost, "ms": int((time.monotonic() - t0) * 1000), "fallbacks": 0,
+        "content": res.content, "run_cost_usd": target.spent_usd,
+        "engine": "claude", "thread_id": ctx.claude_session,
+    })
+    return res.content
+
+
+async def _acp_step(ctx: RunContext, role: Role, prompt: str, label: str) -> str:
+    """把步骤交给配置的本地 ACP（Agent Client Protocol）代理。"""
+    tb = ctx.toolbox
+    if not tb or not tb.workspace:
+        raise acp_engine.AcpError("ACP 执行器需要先在左上角选择工作区（项目文件夹）")
+    settings = ctx.engine_settings or EngineSettings()
+    agent = find_acp_agent(settings, ctx.config.engine_id)
+    if agent is None:
+        raise acp_engine.AcpError("未找到可用的 ACP 代理配置，请先在设置中心 → 执行引擎中添加本地 ACP 命令")
+    ws = tb.workspace
+    step_id, rc, t0, watcher = await _begin(ctx, role, None, label)
+    if tb.tracker and ctx.config.permission != "read_only":
+        await asyncio.to_thread(tb.tracker.begin_snapshot)
+    proc = acp_engine.AcpProcess(ws.root, agent.command, agent.args, agent.env)
+    try:
+        res = await proc.run_prompt(
+            prompt=prompt,
+            permission=ctx.config.permission,
+            resume_session=ctx.acp_session,
+            step_id=step_id,
+            role=role,
+            emit=ctx.emit,
+            approve=tb.approve,
+            cancel=ctx.cancel,
+            agent_label=f"acp:{agent.id}",
+        )
+        if ctx.cancel.is_set():
+            raise Cancelled()
+    except BaseException:
+        watcher.cancel()
+        raise
+    if res.thread_id:
+        ctx.acp_session = res.thread_id
+    watcher.cancel()
+    target = ctx.parent or ctx
+    cost = await ctx.gateway.cost(rc.model, res.usage)
+    if cost is None:
+        target.cost_unknown = True
+        ctx.cost_unknown = True
+    target.spent_usd += cost or 0.0
+    target.tokens += res.usage.total
+    if target is not ctx:
+        ctx.spent_usd += cost or 0.0
+        ctx.tokens += res.usage.total
+    await ctx.emit("step_end", {
+        "step_id": step_id, "role": role, "model": agent.name, "usage": res.usage.as_dict(),
+        "cost_usd": cost, "ms": int((time.monotonic() - t0) * 1000), "fallbacks": 0,
+        "content": res.content, "run_cost_usd": target.spent_usd,
+        "engine": f"acp:{agent.id}", "thread_id": ctx.acp_session,
+    })
+    return res.content
+
+
+async def _external_engine_step(ctx: RunContext, role: Role, prompt: str, label: str) -> str:
+    if ctx.config.engine == "codex":
+        return await _codex_step(ctx, role, prompt, label)
+    if ctx.config.engine == "claude":
+        return await _claude_step(ctx, role, prompt, label)
+    if ctx.config.engine == "acp":
+        return await _acp_step(ctx, role, prompt, label)
+    raise EngineError(f"未知的外部执行引擎：{ctx.config.engine}")
+
+
 async def _structured_step(ctx: RunContext, role: Role, messages: list[dict], schema: type[BaseModel],
                            rnd: int | None = None, label: str = "", *,
                            interrupt_on_steer: bool = False) -> tuple[Any, str]:
@@ -912,8 +1062,8 @@ async def deliberate(ctx: RunContext, task: str, history: list[dict], *, prior_d
     explorer_hint = ctx.toolbox.hint("explorer") if ctx.toolbox else ""
     critic_hint = ctx.toolbox.hint("critic") if ctx.toolbox else ""
     executor_tools = sorted(ctx.toolbox.names_for("executor")) if ctx.toolbox else []
-    if _use_codex(ctx) and ctx.toolbox and ctx.toolbox.workspace:
-        executor_tools = ["read_file", "edit_file", "run_command"]     # Codex 自带的能力
+    if _use_external_engine(ctx) and ctx.toolbox and ctx.toolbox.workspace:
+        executor_tools = ["read_file", "edit_file", "run_command"]     # 外部引擎自带的能力
     rnd = 0
     max_r = cfg.max_rounds
     steer_extensions = 0
@@ -1152,8 +1302,11 @@ async def research_propose(
 
 async def research_execute_and_judge(ctx: RunContext, plan: ExperimentPlan) -> tuple[str, ResearchVerdict]:
     """科研探索后半段：运行公平对照实验 → 实证裁决官代码审计与复核 → 生成结构化裁决与研究报告。"""
-    if _use_codex(ctx):
-        raw_output = await _codex_step(ctx, "executor", roles.codex_experiment_prompt(plan), "运行对照实验（Codex）")
+    if _use_external_engine(ctx):
+        eng_label = _external_engine_label(ctx)
+        raw_output = await _external_engine_step(
+            ctx, "executor", roles.codex_experiment_prompt(plan), f"运行对照实验（{eng_label}）",
+        )
     else:
         hint = _hint(ctx, "executor")
         raw_output = await _stream_step(
@@ -1179,7 +1332,7 @@ async def plan_spec(ctx: RunContext, task: str, history: list[dict], *,
     task_with_rules = task + roles.instructions_block(ctx.instructions)
     planner_hint = ctx.toolbox.hint("planner") if ctx.toolbox else ""
     executor_tools = sorted(ctx.toolbox.names_for("executor")) if ctx.toolbox else []
-    if _use_codex(ctx) and ctx.toolbox and ctx.toolbox.workspace:
+    if _use_external_engine(ctx) and ctx.toolbox and ctx.toolbox.workspace:
         executor_tools = ["read_file", "edit_file", "run_command"]
     plan_draft = await _stream_step(
         ctx, "planner",
@@ -1205,8 +1358,9 @@ def _hint(ctx: RunContext, role: str) -> str:
 
 
 async def execute(ctx: RunContext, spec: ExecutionSpec) -> str:
-    if _use_codex(ctx):
-        output = await _codex_step(ctx, "executor", roles.codex_spec_prompt(spec), "执行（Codex）")
+    if _use_external_engine(ctx):
+        eng_label = _external_engine_label(ctx)
+        output = await _external_engine_step(ctx, "executor", roles.codex_spec_prompt(spec), f"执行（{eng_label}）")
     else:
         hint = _hint(ctx, "executor")
         output = await _stream_step(ctx, "executor", roles.executor_messages(spec, hint), label="执行")
@@ -1221,19 +1375,122 @@ async def execute(ctx: RunContext, spec: ExecutionSpec) -> str:
                                             "checks": [c.model_dump() for c in v.checks]})
             if not gaps or attempt == 2:
                 break
-            if _use_codex(ctx):          # 续接同一个 Codex 会话返工，它记得自己刚才做了什么
-                output = await _codex_step(ctx, "executor", roles.codex_rework_prompt(gaps), "按验收意见返工（Codex）")
+            if _use_external_engine(ctx):          # 续接同一个外部引擎会话返工，它记得自己刚才做了什么
+                eng_label = _external_engine_label(ctx)
+                output = await _external_engine_step(ctx, "executor", roles.codex_rework_prompt(gaps), f"按验收意见返工（{eng_label}）")
             else:
                 output = await _stream_step(ctx, "executor", roles.executor_messages(spec, hint, output, gaps),
                                             label="按验收意见返工")
     return output
 
 
+class GoalCheck(BaseModel):
+    met: bool = Field(description="当前交付物与工作区状态是否已满足持续目标的全部验收条件")
+    reason: str = Field(description="已满足的证据，或尚未满足的具体差距")
+    next_instruction: str = Field(default="", description="未满足时，下一步应该直接执行的修正指令；已满足时留空")
+
+
 async def direct(ctx: RunContext, task: str, history: list[dict]) -> str:
-    if _use_codex(ctx):
-        # 续接了上一轮的 Codex 会话时它自带上下文；否则把之前几轮的摘要放进提示
-        prompt = task if ctx.codex_thread else roles.format_history(history) + task
-        return await _codex_step(ctx, "direct", prompt, "智能体（Codex）")
-    hint = _hint(ctx, "direct")
-    return await _stream_step(ctx, "direct", roles.direct_messages(task, history, hint, images=ctx.images),
-                              label="智能体" if hint else "直答")
+    cur_engine = _engine_key(ctx.config)
+    switched = bool(ctx.previous_engine and ctx.previous_engine != cur_engine and history)
+    budget = (ctx.engine_settings.handoff_token_budget if ctx.engine_settings else 16000)
+
+    async def _run_once(prompt_text: str, run_history: list[dict], *, round_idx: int = 1) -> str:
+        if _use_external_engine(ctx):
+            has_native_session = (
+                (ctx.config.engine == "codex" and bool(ctx.codex_thread))
+                or (ctx.config.engine == "claude" and bool(ctx.claude_session))
+                or (ctx.config.engine == "acp" and bool(ctx.acp_session))
+            )
+            if has_native_session and not (switched and round_idx == 1):
+                ext_prompt = prompt_text
+            elif switched and round_idx == 1:
+                handoff = build_portable_handoff(
+                    run_history,
+                    source_engine=ctx.previous_engine,
+                    target_engine=cur_engine,
+                    token_budget=budget,
+                )
+                await ctx.emit("engine_handoff", {
+                    "from_engine": ctx.previous_engine,
+                    "to_engine": cur_engine,
+                    "turns": len(run_history),
+                })
+                ext_prompt = handoff + prompt_text
+            else:
+                ext_prompt = (roles.format_history(run_history) + prompt_text) if run_history else prompt_text
+            eng_label = _external_engine_label(ctx)
+            suffix = f" · 目标第 {round_idx} 轮" if round_idx > 1 else ""
+            return await _external_engine_step(ctx, "direct", ext_prompt, f"智能体（{eng_label}{suffix}）")
+
+        hint = _hint(ctx, "direct")
+        eff_task = prompt_text
+        eff_history = run_history
+        if switched and round_idx == 1 and run_history:
+            handoff = build_portable_handoff(
+                run_history,
+                source_engine=ctx.previous_engine,
+                target_engine=cur_engine,
+                token_budget=budget,
+            )
+            await ctx.emit("engine_handoff", {
+                "from_engine": ctx.previous_engine,
+                "to_engine": cur_engine,
+                "turns": len(run_history),
+            })
+            eff_task = handoff + prompt_text
+            eff_history = []
+        base_label = "智能体" if hint else "直答"
+        label = f"{base_label} · 目标第 {round_idx} 轮" if round_idx > 1 else base_label
+        return await _stream_step(ctx, "direct", roles.direct_messages(eff_task, eff_history, hint, images=ctx.images), label=label)
+
+    # 无 /goal 时保持原有单轮路径，零额外开销
+    if not ctx.goal_criteria:
+        return await _run_once(task, history, round_idx=1)
+
+    max_goal_iters = 5
+    goal_text = ctx.goal_criteria.strip()
+    cur_prompt = f"{task}\n\n## 持续目标验收标准（/goal）\n{goal_text}\n请主动验证是否满足上述目标。"
+    output = ""
+    working_history = list(history)
+    for it in range(1, max_goal_iters + 1):
+        ctx.check()
+        await ctx.emit("goal_progress", {"iteration": it, "max_iterations": max_goal_iters, "goal": goal_text, "status": "running"})
+        output = await _run_once(cur_prompt, working_history, round_idx=it)
+        check_msgs = [
+            {
+                "role": "system",
+                "content": (
+                    "你是持续目标（/goal）核验器。判断智能体最新输出是否已经明确满足目标验收标准。"
+                    "如果输出中仍有失败测试、未完成步骤或待办项，请判 met=false 并给出下一步聚焦指令。"
+                ),
+            },
+            {
+                "role": "user",
+                "content": f"## 目标标准\n{goal_text}\n\n## 第 {it} 轮最新交付\n{output[-8000:]}",
+            },
+        ]
+        try:
+            verdict, _ = await _structured_step(ctx, "verifier", check_msgs, GoalCheck, it, f"目标核验（第 {it} 轮）")
+        except Exception:
+            await ctx.emit("goal_progress", {"iteration": it, "max_iterations": max_goal_iters, "goal": goal_text, "status": "stopped"})
+            break
+        await ctx.emit("goal_progress", {
+            "iteration": it,
+            "max_iterations": max_goal_iters,
+            "goal": goal_text,
+            "status": "met" if verdict.met else ("max_reached" if it >= max_goal_iters else "continuing"),
+            "reason": verdict.reason,
+        })
+        if verdict.met:
+            ctx.goal_met = True
+            break
+        if it >= max_goal_iters:
+            break
+        working_history = [*working_history, {"user": cur_prompt, "assistant": output}]
+        cur_prompt = (
+            f"持续目标尚未达成：{verdict.reason}\n\n"
+            f"下一步指令：{verdict.next_instruction or '请继续修复并验证直到完全满足目标。'}\n\n"
+            f"目标标准：{goal_text}"
+        )
+    return output

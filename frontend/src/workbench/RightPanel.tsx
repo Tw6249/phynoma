@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FileDiff, Files, FlaskConical, Globe, Loader2, PanelLeftClose, PanelLeftOpen, SquareTerminal, X } from "lucide-react";
+import { FileDiff, Files, FlaskConical, Globe, Loader2, MessagesSquare, PanelLeftClose, PanelLeftOpen, SquareTerminal, X } from "lucide-react";
 import { storageGet, storageSet } from "../lib/config";
 import { MOD_KEY } from "../lib/desktop";
+import { useExtensions } from "../lib/extensions";
 import { cn, Kbd, ResizeHandle } from "../components/ui";
 import { WindowControls } from "../components/WindowControls";
 import { useWorkbench, type PanelTab } from "./WorkbenchContext";
@@ -12,11 +13,13 @@ const ChangesPanel = lazy(() => import("./ChangesPanel").then((m) => ({ default:
 const HypothesesPanel = lazy(() => import("./HypothesesPanel").then((m) => ({ default: m.HypothesesPanel })));
 const BrowserPanel = lazy(() => import("./BrowserPanel").then((m) => ({ default: m.BrowserPanel })));
 const TerminalPanel = lazy(() => import("./TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
+const SideChatPanel = lazy(() => import("./SideChatPanel").then((m) => ({ default: m.SideChatPanel })));
 
-const TABS: { id: PanelTab; label: string; icon: typeof Files }[] = [
+const ALL_TABS: { id: PanelTab; label: string; icon: typeof Files; extPanel?: string }[] = [
   { id: "files", label: "文件", icon: Files },
   { id: "changes", label: "改动", icon: FileDiff },
-  { id: "hypotheses", label: "账本", icon: FlaskConical },
+  { id: "sidechat", label: "侧聊", icon: MessagesSquare, extPanel: "sidechat" },
+  { id: "hypotheses", label: "账本", icon: FlaskConical, extPanel: "hypotheses" },
   { id: "browser", label: "浏览器", icon: Globe },
   { id: "terminal", label: "终端", icon: SquareTerminal },
 ];
@@ -27,6 +30,14 @@ const TREE_DEFAULT_WIDTH = 210;
 
 export function RightPanel() {
   const wb = useWorkbench();
+  const ext = useExtensions();
+  const visibleTabs = ALL_TABS.filter((t) => !t.extPanel || ext.hasPanel(t.extPanel));
+
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === wb.tab)) {
+      wb.setTab("files");
+    }
+  }, [visibleTabs, wb]);
   const [draggingPanel, setDraggingPanel] = useState(false);
   const [treeOpen, setTreeOpen] = useState(() => storageGet(TREE_KEY) !== "closed");
   const [treeWidth, setTreeWidthState] = useState(() => {
@@ -201,7 +212,7 @@ export function RightPanel() {
                   style={{ width: tabIndicator.width, transform: `translate3d(${tabIndicator.left}px, 0, 0)` }}
                 />
               )}
-              {TABS.map((t) => {
+              {visibleTabs.map((t) => {
                 const Icon = t.icon;
                 const active = wb.tab === t.id;
                 return (
@@ -330,6 +341,13 @@ export function RightPanel() {
             {visitedTabs.has("terminal") && (
               <Suspense fallback={<TabLoading />}>
                 <TerminalPanel visible={wb.panelOpen && wb.tab === "terminal"} />
+              </Suspense>
+            )}
+          </div>
+          <div className={cn("absolute inset-0", wb.tab !== "sidechat" && "hidden")}>
+            {visitedTabs.has("sidechat") && (
+              <Suspense fallback={<TabLoading />}>
+                <SideChatPanel active={wb.panelOpen && wb.tab === "sidechat"} />
               </Suspense>
             )}
           </div>

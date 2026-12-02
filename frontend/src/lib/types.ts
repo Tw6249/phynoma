@@ -4,6 +4,8 @@ export type Role = "explorer" | "planner" | "critic" | "converger" | "executor" 
 export type LineupRole = "explorer" | "critic" | "converger" | "executor";
 export type ToolName = "web_search";
 export type Permission = "read_only" | "workspace" | "full";
+export type EngineKind = "builtin" | "codex" | "claude" | "acp";
+export type LifecycleState = "active" | "settled" | "snoozed" | "archived";
 export type RunStatus = "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
 
 export interface ImageAttachment {
@@ -38,7 +40,8 @@ export interface RunConfig {
   history_turns: number;
   permission: Permission;
   max_tool_rounds: number;
-  engine: "builtin" | "codex"; // 动手的角色用内置循环还是 Codex CLI
+  engine: EngineKind; // 动手的角色用内置循环 / Codex CLI / Claude Code CLI / ACP 代理
+  engine_id?: string | null;
   mode_params?: Record<string, unknown>;
 }
 
@@ -129,7 +132,9 @@ export interface ModeSpec {
   final_step_roles: string[];
   default_overrides: Record<string, unknown>;
   examples: ModeExampleSpec[];
-  source: "builtin" | "local_yaml" | "local_py";
+  source: string;
+  extension_id?: string | null;
+  enabled?: boolean;
 }
 
 export interface ArtifactEnvelope {
@@ -260,6 +265,178 @@ export interface Conversation {
   last_status: RunStatus | null;
   workspace?: Workspace | null;
   parent_id?: string | null;
+  pinned?: boolean;
+  lifecycle_state?: LifecycleState;
+  snooze_until?: number | null;
+  side_parent_id?: string | null;
+  goal_text?: string | null;
+  goal_status?: "active" | "paused" | "completed" | null;
+  queued_count?: number;
+  side_chat_count?: number;
+  matched_message?: string | null;
+}
+
+export interface QueuedMessage {
+  id: string;
+  conversation_id: string;
+  message: string;
+  config: RunConfig;
+  attachments: string[];
+  images: ImageAttachment[];
+  position: number;
+  created_at: number;
+}
+
+export interface EngineCapabilities {
+  supports_resume: boolean;
+  supports_sandbox: boolean;
+  supports_streaming: boolean;
+  supports_permissions: boolean;
+  supports_mcp: boolean;
+}
+
+export interface EngineInfo {
+  id: string;
+  kind: EngineKind;
+  agent_id?: string;
+  name: string;
+  available: boolean;
+  description: string;
+  command?: string;
+  config_dir?: string | null;
+  capabilities: EngineCapabilities;
+}
+
+export interface AcpAgentConfig {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  enabled: boolean;
+  description: string;
+}
+
+export interface EngineSettings {
+  claude_binary: string;
+  claude_config_dir: string;
+  claude_env: Record<string, string>;
+  claude_extra_args: string[];
+  acp_agents: AcpAgentConfig[];
+  handoff_token_budget: number;
+}
+
+export interface GitStatus {
+  is_git: boolean;
+  branch: string | null;
+  detached: boolean;
+  head_sha: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  staged: number;
+  unstaged: number;
+  untracked: number;
+  dirty_count: number;
+  is_dirty: boolean;
+  default_branch: string | null;
+  remote_url: string | null;
+  gh_available: boolean;
+  active_run?: boolean;
+}
+
+export interface GitBranch {
+  name: string;
+  current: boolean;
+  upstream: string | null;
+  sha: string;
+  is_remote: boolean;
+}
+
+export interface GitCommit {
+  sha: string;
+  short_sha: string;
+  subject: string;
+  author: string;
+  ts: number;
+}
+
+export interface ProjectScript {
+  id: string;
+  name: string;
+  command: string;
+  icon: "play" | "test" | "lint" | "configure" | "build" | "debug";
+  runOnWorktreeCreate: boolean;
+  async: boolean;
+  stopOnSettle: boolean;
+  runOnSettle: boolean;
+  previewUrl: string | null;
+  autoOpenPreview: boolean;
+}
+
+export interface RunningTerminalInfo {
+  id: string;
+  command: string;
+  script_id: string | null;
+  script_name: string | null;
+  workspace_id: string;
+  conversation_id: string | null;
+  stop_on_settle: boolean;
+  created: number;
+}
+
+export interface ProjectConfig {
+  source_file: string | null;
+  iconPath: string | null;
+  defaultThreadEnvMode: "local" | "worktree";
+  scripts: ProjectScript[];
+  running_terminals: RunningTerminalInfo[];
+}
+
+export interface RemoteSession {
+  id: string;
+  label: string;
+  client_ip: string;
+  user_agent: string;
+  created_at: number;
+  last_seen_at: number;
+  expires_at: number;
+  revoked: boolean;
+}
+
+export interface RemoteStatus {
+  enabled: boolean;
+  allow_lan: boolean;
+  allow_tailscale: boolean;
+  session_ttl_days: number;
+  listening_host: string;
+  port: number;
+  needs_restart_to_bind: boolean;
+  addresses: { lan: string[]; tailscale: string[] };
+  sessions: RemoteSession[];
+  pending_pairings: number;
+  is_local: boolean;
+}
+
+export interface RemotePairingResult {
+  token: string;
+  expires_at: number;
+  ttl_seconds: number;
+  urls: { kind: string; ip: string; url: string }[];
+}
+
+export interface ComposerContextChip {
+  id: string;
+  kind: "review_comment" | "quote" | "paste" | "side_chat";
+  label: string;
+  content: string;
+  meta?: {
+    path?: string;
+    line?: number;
+    endLine?: number;
+    comment?: string;
+    sourceTitle?: string;
+  };
 }
 
 export interface RunRow {
@@ -320,6 +497,85 @@ export interface Health {
   stale?: boolean; // 后端代码比运行中的进程新，需要重启
   pid?: number;
   codex?: boolean; // 本机是否装了 Codex CLI
+  claude?: boolean; // 本机是否装了 Claude Code CLI
+  engines?: EngineInfo[];
+  extensions_enabled?: string[];
+  remote_enabled?: boolean;
+  listening_host?: string;
+}
+
+// ---------- Obsidian 式可扩展插件与 Vault 多端同步 ----------
+
+export interface ExtensionContributes {
+  modes: string[];
+  panels: string[];
+  header_actions: string[];
+  composer_widgets: string[];
+  slash_commands: string[];
+  settings_tabs: string[];
+}
+
+export interface ExtensionItem {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  official: boolean;
+  removable: boolean;
+  default_enabled: boolean;
+  enabled: boolean;
+  category: "workflow" | "collaboration" | "research" | "connectivity" | "custom";
+  icon: string;
+  tagline: string;
+  description: string;
+  contributes: ExtensionContributes;
+  path?: string | null;
+  error?: string | null;
+}
+
+export interface SampleExtensionItem {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  icon: string;
+  contributes: Partial<ExtensionContributes>;
+  installed: boolean;
+}
+
+export interface SyncConfig {
+  vault_path: string;
+  enabled: boolean;
+  sync_conversations: boolean;
+  sync_extensions: boolean;
+  sync_engines: boolean;
+  sync_presets: boolean;
+  git_auto_sync: boolean;
+  last_sync_at: number | null;
+  last_summary: string;
+}
+
+export interface SyncStatus {
+  config: SyncConfig;
+  device: { id: string; name: string };
+  vault_exists: boolean;
+  is_git: boolean;
+  local_conversations: number;
+  vault_conversations: number;
+  git_available: boolean;
+}
+
+export interface SyncResult {
+  ok: boolean;
+  pulled_conversations: number;
+  pushed_conversations: number;
+  extensions_merged: number;
+  presets_merged: number;
+  git_pushed: boolean;
+  git_note: string;
+  synced_at: number;
+  summary: string;
+  status: SyncStatus;
 }
 
 // ---------- 内置网关与 Magpie 导入 ----------
@@ -706,6 +962,7 @@ export interface FileChange {
   after?: string | null;
   additions: number;
   deletions: number;
+  staged?: boolean;
 }
 
 export interface Quota {

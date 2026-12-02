@@ -13,6 +13,41 @@ export interface DesktopCapabilities {
   nativeFrame?: boolean;
 }
 
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "up-to-date"
+  | "downloading"
+  | "downloaded"
+  | "installing"
+  | "error";
+
+export interface UpdateState {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseName: string | null;
+  releaseNotes: string;
+  releaseUrl: string;
+  publishedAt: string | null;
+  assetName: string | null;
+  assetUrl: string | null;
+  assetSize: number;
+  downloadedBytes: number;
+  percent: number;
+  bytesPerSecond: number;
+  downloadedPath: string | null;
+  sha256Verified: boolean;
+  canAutoInstall: boolean;
+  checkedAt: number | null;
+  error: string | null;
+  repo: string;
+}
+
+export const APP_VERSION = "0.3.0";
+export const RELEASES_URL = "https://github.com/Tw6249/phynoma/releases";
+
 export type HostEvent =
   | { type: "theme"; isDark: boolean }
   | { type: "workspace"; path: string | null }
@@ -59,6 +94,12 @@ export interface StudioDesktopBridge {
   storageGet?: (key: string) => string | null;
   storageSet?: (key: string, value: string | null) => void;
   onHostEvent?: (cb: (ev: HostEvent) => void) => () => void;
+  getUpdateState?: () => Promise<UpdateState>;
+  checkForUpdates?: () => Promise<UpdateState>;
+  downloadUpdate?: () => Promise<UpdateState>;
+  cancelUpdateDownload?: () => Promise<UpdateState>;
+  installUpdate?: () => Promise<UpdateState>;
+  onUpdateState?: (cb: (state: UpdateState) => void) => () => void;
 }
 
 declare global {

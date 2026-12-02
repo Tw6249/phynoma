@@ -101,4 +101,4 @@ class ModeSpec(BaseModel):
     final_step_roles: list[str] = Field(default_factory=lambda: ["executor", "direct"])
     default_overrides: dict[str, Any] = Field(default_factory=dict)
     examples: list[ModeExampleSpec] = Field(default_factory=list)
-    source: Literal["builtin", "local_yaml", "local_py"] = "builtin"
+    source: str = "builtin"

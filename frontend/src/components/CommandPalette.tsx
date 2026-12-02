@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CornerDownLeft, MessageSquare, Search, type LucideIcon } from "lucide-react";
+import { CornerDownLeft, Loader2, MessageSquare, Search, type LucideIcon } from "lucide-react";
+import { api } from "../lib/api";
 import type { Conversation } from "../lib/types";
 import { relTime } from "../lib/format";
 import { cn, Kbd } from "./ui";
@@ -27,6 +28,8 @@ export function CommandPalette({ open, onClose, actions, conversations, onSelect
   const [sel, setSel] = useState(0);
   const [mounted, setMounted] = useState(open);
   const [closing, setClosing] = useState(false);
+  const [remoteHits, setRemoteHits] = useState<Conversation[] | null>(null);
+  const [searching, setSearching] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -36,6 +39,7 @@ export function CommandPalette({ open, onClose, actions, conversations, onSelect
       setClosing(false);
       setQ("");
       setSel(0);
+      setRemoteHits(null);
       requestAnimationFrame(() => inputRef.current?.focus());
       return;
     }
@@ -53,17 +57,46 @@ export function CommandPalette({ open, onClose, actions, conversations, onSelect
     return () => window.clearTimeout(t);
   }, [open, mounted]);
 
+  // 输入关键字时触发服务端全文搜索（匹配标题、工作区、分支及历史消息正文）
+  useEffect(() => {
+    const trimmed = q.trim();
+    if (!open || trimmed.length < 2) {
+      setRemoteHits(null);
+      setSearching(false);
+      return;
+    }
+    let alive = true;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      api
+        .searchConversations(trimmed, true, 25)
+        .then((res) => {
+          if (alive) setRemoteHits(res.conversations);
+        })
+        .catch(() => {
+          if (alive) setRemoteHits(null);
+        })
+        .finally(() => {
+          if (alive) setSearching(false);
+        });
+    }, 180);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [q, open]);
+
   const entries = useMemo<Entry[]>(() => {
     const needle = q.trim().toLowerCase();
     const hit = (s: string) => !needle || s.toLowerCase().includes(needle);
     const acts = actions.filter((a) => hit(a.label)).map<Entry>((a) => ({ kind: "action", key: `a-${a.id}`, a }));
-    const convs = [...conversations]
+    const sourceConvs = remoteHits ?? [...conversations]
       .sort((a, b) => b.updated_at - a.updated_at)
-      .filter((c) => hit(c.title) || hit(c.workspace?.name ?? ""))
-      .slice(0, needle ? 30 : 8)
-      .map<Entry>((c) => ({ kind: "conv", key: `c-${c.id}`, c }));
+      .filter((c) => hit(c.title) || hit(c.workspace?.name ?? "") || hit(c.workspace?.branch ?? ""))
+      .slice(0, needle ? 30 : 8);
+    const convs = sourceConvs.map<Entry>((c) => ({ kind: "conv", key: `c-${c.id}`, c }));
     return [...acts, ...convs];
-  }, [q, actions, conversations]);
+  }, [q, actions, conversations, remoteHits]);
 
   useEffect(() => setSel(0), [q]);
   useEffect(() => {
@@ -97,12 +130,12 @@ export function CommandPalette({ open, onClose, actions, conversations, onSelect
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2.5 border-b border-hairline px-4">
-          <Search size={16} className="shrink-0 text-subtle" />
+          {searching ? <Loader2 size={16} className="shrink-0 animate-spin text-subtle" /> : <Search size={16} className="shrink-0 text-subtle" />}
           <input
             ref={inputRef}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="搜索会话，或输入命令…"
+            placeholder="全文搜索会话、分支、消息内容，或输入命令…"
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
@@ -127,13 +160,13 @@ export function CommandPalette({ open, onClose, actions, conversations, onSelect
           {entries.map((e, i) => (
             <div key={e.key}>
               {i === 0 && e.kind === "action" && <Label>操作</Label>}
-              {i === firstConv && <Label>会话</Label>}
+              {i === firstConv && <Label>{remoteHits ? "全文匹配会话" : "会话"}</Label>}
               <button
                 type="button"
                 data-idx={i}
                 onMouseMove={() => setSel(i)}
                 onClick={() => run(e)}
-                className={cn("flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px]", i === sel && "bg-hover")}
+                className={cn("flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px]", i === sel && "bg-hover")}
               >
                 {e.kind === "action" ? (
                   <>
@@ -150,8 +183,13 @@ export function CommandPalette({ open, onClose, actions, conversations, onSelect
                 ) : (
                   <>
                     <MessageSquare size={15} strokeWidth={1.75} className="shrink-0 text-muted" />
-                    <span className="min-w-0 flex-1 truncate">{e.c.title}</span>
-                    {e.c.workspace && <span className="max-w-[160px] shrink-0 truncate text-[12px] text-subtle">{e.c.workspace.name}</span>}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate">{e.c.title}</div>
+                      {e.c.matched_message && (
+                        <div className="truncate text-[11.5px] text-subtle">{e.c.matched_message}</div>
+                      )}
+                    </div>
+                    {e.c.workspace && <span className="max-w-[140px] shrink-0 truncate text-[12px] text-subtle">{e.c.workspace.name}</span>}
                     <span className="w-14 shrink-0 text-right text-[11.5px] text-subtle">{relTime(e.c.updated_at)}</span>
                   </>
                 )}

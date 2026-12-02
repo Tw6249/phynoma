@@ -18,6 +18,9 @@ class ModeRegistry:
     def register(self, mode: BaseMode) -> None:
         self._modes[mode.spec.id] = mode
 
+    def unregister(self, mode_id: str) -> None:
+        self._modes.pop(mode_id, None)
+
     def get(self, mode_id: str) -> BaseMode | None:
         return self._modes.get(mode_id)
 

@@ -75,17 +75,22 @@ jobs:
               desktop/dist/Phynoma-*.AppImage
               desktop/dist/Phynoma-*.deb
               desktop/dist/Phynoma-*.tar.gz
+              desktop/dist/latest-linux*.yml
           - os: macos-latest
             script: build:mac
             artifact: phynoma-desktop-macos
             files: |
               desktop/dist/Phynoma-*.dmg
               desktop/dist/Phynoma-*.zip
+              desktop/dist/latest-mac*.yml
+              desktop/dist/*.blockmap
           - os: windows-latest
             script: build:win
             artifact: phynoma-desktop-windows
             files: |
               desktop/dist/Phynoma-*.exe
+              desktop/dist/latest*.yml
+              desktop/dist/*.blockmap
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -147,7 +152,7 @@ jobs:
           > **前置依赖**：本机需安装 **Python 3.10+**（推荐 **3.11+**）。首次启动应用或 VS Code 插件时，会自动在独立用户数据目录中创建 `.venv` 并安装所需依赖（约 20–60 秒）；如需运行插件宿主或外部工具，建议同时安装 **Node.js 18+**。
 
           ### Windows
-          - **安装版（推荐）**：下载 `Phynoma-*-win-x64-setup.exe`（或 ARM64 设备下载 `*-win-arm64-setup.exe`）双击安装。
+          - **安装版（推荐）**：下载 `Phynoma-*-win-x64-setup.exe`（或 ARM64 设备下载 `*-win-arm64-setup.exe`）双击安装。安装后支持在应用内 **设置 → 外观与通用 → 检查更新** 一键下载、校验 SHA-256 并重启升级。
           - **便携版**：下载 `Phynoma-*-win-x64-portable.exe` 直接运行。
 
           ### macOS

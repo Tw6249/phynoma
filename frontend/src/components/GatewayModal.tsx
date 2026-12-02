@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowUp, Check, ChevronDown, Copy, Download, FolderSync, Globe, KeyRound, Keyboard, Layers, Loader2, Lock,
+  ArrowDown, ArrowUp, Check, ChevronDown, Copy, Cpu, Download, FolderSync, Globe, KeyRound, Keyboard, Layers, Loader2, Lock,
   Monitor, Moon, Plus, Puzzle, RefreshCw, RotateCcw, Server, ShieldCheck, SlidersHorizontal, Sun, Trash2, Upload, Wallet, Wifi, X,
 } from "lucide-react";
 import { ApiError, api } from "../lib/api";
@@ -17,19 +17,29 @@ import type {
 } from "../lib/types";
 import { Badge, Button, cn, Collapse, Kbd, ResizeHandle, Segmented } from "./ui";
 import { useDialog } from "./DialogProvider";
+import { EnginesTab } from "./EnginesTab";
+import { ExtensionsTab } from "./ExtensionsTab";
 import { PluginsTab } from "./PluginsTab";
+import { RemoteAccessTab } from "./RemoteAccessTab";
+import { SyncTab } from "./SyncTab";
+import { UpdateCard } from "./UpdateCard";
+import { useExtensions } from "../lib/extensions";
 
 export type GatewayTab =
+  | "extensions"
   | "models"
   | "models:api"
   | "models:plugins"
   | "groups"
+  | "engines"
   | "budget"
   | "network"
+  | "remote"
+  | "sync"
   | "general"
   | "general:backup";
 
-type SettingsSection = "models" | "groups" | "budget" | "network" | "general";
+type SettingsSection = "extensions" | "models" | "groups" | "engines" | "budget" | "network" | "remote" | "sync" | "general";
 type ModelsSub = "api" | "plugins";
 type GeneralSub = "prefs" | "backup";
 
@@ -45,12 +55,16 @@ export const SHORTCUTS: [string, string[]][] = [
 ];
 
 function parseTarget(target: GatewayTab): { section: SettingsSection; modelsSub?: ModelsSub; generalSub?: GeneralSub } {
+  if (target === "extensions") return { section: "extensions" };
   if (target === "models:api") return { section: "models", modelsSub: "api" };
   if (target === "models:plugins") return { section: "models", modelsSub: "plugins" };
   if (target === "models") return { section: "models" };
   if (target === "groups") return { section: "groups" };
+  if (target === "engines") return { section: "engines" };
   if (target === "budget") return { section: "budget" };
   if (target === "network") return { section: "network" };
+  if (target === "remote") return { section: "remote" };
+  if (target === "sync") return { section: "sync" };
   if (target === "general:backup") return { section: "general", generalSub: "backup" };
   return { section: "general", generalSub: "prefs" };
 }
@@ -126,6 +140,7 @@ export function GatewayModal({
   onChanged: () => void;
   onToast: (msg: string) => void;
 }) {
+  const ext = useExtensions();
   const parsedInit = parseTarget(initialTab);
   const [section, setSection] = useState<SettingsSection>(parsedInit.section);
   const [modelsSub, setModelsSub] = useState<ModelsSub>(parsedInit.modelsSub ?? "api");
@@ -241,28 +256,40 @@ export function GatewayModal({
   const totalSourcesCount = enabledDirectCount + pluginProvidersCount;
   const hasUnsyncedLocalPlugins = Boolean(pluginsState?.local_magpie?.found && pluginProvidersCount === 0);
 
+  const enabledExtCount = ext.extensions.filter((e) => e.enabled).length;
+  const showRemote = ext.hasSettingsTab("remote");
+  const showSync = ext.hasSettingsTab("sync");
+
   const navGroups: {
     title: string;
     items: { id: SettingsSection; label: string; icon: typeof Server; badge?: number; dot?: boolean }[];
   }[] = [
     {
-      title: "模型与路由",
+      title: "核心底座",
+      items: [
+        { id: "engines", label: "执行引擎", icon: Cpu },
+        { id: "extensions", label: "扩展插件", icon: Puzzle, badge: enabledExtCount },
+        { id: "general", label: "外观与通用", icon: SlidersHorizontal },
+      ],
+    },
+    ...(showRemote || showSync
+      ? [
+          {
+            title: "多端与同步",
+            items: [
+              ...(showRemote ? [{ id: "remote" as const, label: "远程访问", icon: Wifi }] : []),
+              ...(showSync ? [{ id: "sync" as const, label: "Vault 同步", icon: FolderSync }] : []),
+            ],
+          },
+        ]
+      : []),
+    {
+      title: "模型网关",
       items: [
         { id: "models", label: "模型源", icon: Server, badge: totalSourcesCount, dot: hasUnsyncedLocalPlugins },
         { id: "groups", label: "路由组", icon: Layers, badge: state?.config.groups.length },
-      ],
-    },
-    {
-      title: "额度与能力",
-      items: [
         { id: "budget", label: "预算与用量", icon: Wallet },
         { id: "network", label: "联网与高级", icon: Globe },
-      ],
-    },
-    {
-      title: "应用偏好",
-      items: [
-        { id: "general", label: "通用与外观", icon: SlidersHorizontal },
       ],
     },
   ];
@@ -373,7 +400,15 @@ export function GatewayModal({
                 {err}
               </div>
             )}
-            {section === "general" && generalSub === "prefs" ? (
+            {section === "extensions" ? (
+              <ExtensionsTab onChanged={onChanged} onToast={onToast} />
+            ) : section === "engines" ? (
+              <EnginesTab onChanged={onChanged} onToast={onToast} />
+            ) : section === "remote" ? (
+              <RemoteAccessTab onChanged={onChanged} onToast={onToast} />
+            ) : section === "sync" ? (
+              <SyncTab onChanged={onChanged} onToast={onToast} />
+            ) : section === "general" && generalSub === "prefs" ? (
               <GeneralTab
                 sub={generalSub}
                 onSub={setGeneralSub}
@@ -2254,6 +2289,8 @@ function GeneralTab({
 
       {sub === "prefs" ? (
         <div className="space-y-4">
+          <UpdateCard onToast={onToast} />
+
           <div className="rounded-xl border border-line bg-panel p-4 space-y-3">
             <div className="text-[13.5px] font-semibold text-fg">外观主题</div>
             <div className="grid grid-cols-3 gap-2.5">

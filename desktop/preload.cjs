@@ -26,4 +26,14 @@ contextBridge.exposeInMainWorld("studioDesktop", {
   revealPath: (targetPath) => ipcRenderer.invoke("studio:reveal-path", targetPath),
   openExternal: (url) => ipcRenderer.invoke("studio:open-external", url),
   retryBackend: () => ipcRenderer.invoke("studio:retry-backend"),
+  getUpdateState: () => ipcRenderer.invoke("studio:update-state"),
+  checkForUpdates: () => ipcRenderer.invoke("studio:update-check"),
+  downloadUpdate: () => ipcRenderer.invoke("studio:update-download"),
+  cancelUpdateDownload: () => ipcRenderer.invoke("studio:update-cancel"),
+  installUpdate: () => ipcRenderer.invoke("studio:update-install"),
+  onUpdateState: (cb) => {
+    const handler = (_event, state) => cb(state);
+    ipcRenderer.on("studio:update-state", handler);
+    return () => ipcRenderer.removeListener("studio:update-state", handler);
+  },
 });

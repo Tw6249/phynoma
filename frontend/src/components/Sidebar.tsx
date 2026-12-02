@@ -1,14 +1,16 @@
 import { memo, useMemo, useState } from "react";
 import {
-  Check, ChevronRight, Folder, FolderOpen, FolderPlus, GitBranch, GitFork, PanelLeftClose, Pencil, Search, Settings2, SquarePen, Trash2, X,
+  AlarmClock, Archive, ArchiveRestore, Check, CheckCircle2, ChevronRight, Folder, FolderOpen,
+  FolderPlus, GitBranch, GitFork, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Puzzle,
+  RotateCcw, Search, Settings2, Sparkles, SquarePen, Trash2, X,
 } from "lucide-react";
-import type { Conversation, Health, KeyLimit, Quota, Workspace } from "../lib/types";
+import type { Conversation, Health, KeyLimit, LifecycleState, Quota, Workspace } from "../lib/types";
 import { MOD_KEY, modKbd } from "../lib/desktop";
 import { relTime } from "../lib/format";
 import { formatQuotaBrief } from "../lib/quota";
 import type { GatewayTab } from "./GatewayModal";
 import { Logo } from "./Logo";
-import { cn, Collapse, IconButton, Kbd, MenuLabel, MenuSeparator, Popover, Ring, Tip } from "./ui";
+import { cn, Collapse, IconButton, Kbd, MenuItem, MenuLabel, MenuSeparator, Popover, Ring, Tip } from "./ui";
 
 export { Logo };
 
@@ -21,6 +23,9 @@ interface Props {
   onCreateWorktree?: (ws: Workspace) => void;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
+  onTogglePin?: (c: Conversation) => void;
+  onSetLifecycle?: (c: Conversation, state: LifecycleState, snoozeUntil?: number | null) => void;
+  onRegenerateTitle?: (c: Conversation) => void;
   onCollapse: () => void;
   onSearch: () => void;
   onOpenGateway: (tab?: GatewayTab) => void;
@@ -37,12 +42,53 @@ interface Group {
 
 const SHOW = 5;
 
+function snoozePresetTs(kind: "1h" | "3h" | "tomorrow" | "indefinite"): number {
+  const now = Date.now() / 1000;
+  if (kind === "1h") return now + 3600;
+  if (kind === "3h") return now + 3 * 3600;
+  if (kind === "tomorrow") {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+    return d.getTime() / 1000;
+  }
+  return -1;
+}
+
 function SidebarImpl(p: Props) {
-  // 按项目分组；组按最近活动排序，组内按时间倒序；没有项目的会话归入「聊天」
-  const { projects, chats } = useMemo(() => {
+  const [settledOpen, setSettledOpen] = useState(false);
+  const [snoozedOpen, setSnoozedOpen] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+
+  const buckets = useMemo(() => {
+    const sorted = [...p.conversations].sort((a, b) => b.updated_at - a.updated_at);
+    const pinned: Conversation[] = [];
+    const working: Conversation[] = [];
+    const active: Conversation[] = [];
+    const settled: Conversation[] = [];
+    const snoozed: Conversation[] = [];
+    const archived: Conversation[] = [];
+
+    for (const c of sorted) {
+      const st = c.lifecycle_state ?? "active";
+      if (st === "archived") {
+        archived.push(c);
+      } else if (st === "settled") {
+        settled.push(c);
+      } else if (st === "snoozed") {
+        snoozed.push(c);
+      } else if (c.pinned) {
+        pinned.push(c);
+      } else if (c.last_status === "running" || c.last_status === "awaiting_approval") {
+        working.push(c);
+      } else {
+        active.push(c);
+      }
+    }
+
     const m = new Map<string, Group>();
     const loose: Conversation[] = [];
-    for (const c of [...p.conversations].sort((a, b) => b.updated_at - a.updated_at)) {
+    for (const c of active) {
       if (!c.workspace) {
         loose.push(c);
         continue;
@@ -50,7 +96,7 @@ function SidebarImpl(p: Props) {
       if (!m.has(c.workspace.id)) m.set(c.workspace.id, { key: c.workspace.id, ws: c.workspace, items: [] });
       m.get(c.workspace.id)!.items.push(c);
     }
-    return { projects: [...m.values()], chats: loose };
+    return { pinned, working, projects: [...m.values()], chats: loose, settled, snoozed, archived };
   }, [p.conversations]);
 
   return (
@@ -90,16 +136,62 @@ function SidebarImpl(p: Props) {
         )}
       </div>
 
-      <nav className="sidebar-scroller mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <nav className="sidebar-scroller mt-2.5 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {p.conversations.length === 0 && (
           <p className="px-2.5 py-4 text-[12.5px] leading-5 text-subtle">还没有会话。选择一个项目文件夹，或直接开始聊天。</p>
         )}
-        {projects.length > 0 && <SectionLabel>项目</SectionLabel>}
-        {projects.map((g) => (
+
+        {buckets.pinned.length > 0 && (
+          <div className="mb-3">
+            <SectionLabel>置顶</SectionLabel>
+            <Items items={buckets.pinned} {...p} />
+          </div>
+        )}
+
+        {buckets.working.length > 0 && (
+          <div className="mb-3">
+            <SectionLabel>进行中 ({buckets.working.length})</SectionLabel>
+            <Items items={buckets.working} {...p} />
+          </div>
+        )}
+
+        {buckets.projects.length > 0 && <SectionLabel>项目</SectionLabel>}
+        {buckets.projects.map((g) => (
           <ProjectGroup key={g.key} g={g} {...p} />
         ))}
-        {chats.length > 0 && <SectionLabel className={projects.length ? "mt-4" : ""}>聊天</SectionLabel>}
-        <Items items={chats} {...p} />
+
+        {buckets.chats.length > 0 && <SectionLabel className={buckets.projects.length ? "mt-3" : ""}>聊天</SectionLabel>}
+        <Items items={buckets.chats} {...p} />
+
+        {buckets.snoozed.length > 0 && (
+          <CollapsibleDrawer
+            title={`已延后 (${buckets.snoozed.length})`}
+            open={snoozedOpen || buckets.snoozed.some((c) => c.id === p.activeId)}
+            onToggle={() => setSnoozedOpen((v) => !v)}
+          >
+            <Items items={buckets.snoozed} {...p} />
+          </CollapsibleDrawer>
+        )}
+
+        {buckets.settled.length > 0 && (
+          <CollapsibleDrawer
+            title={`已完成 (${buckets.settled.length})`}
+            open={settledOpen || buckets.settled.some((c) => c.id === p.activeId)}
+            onToggle={() => setSettledOpen((v) => !v)}
+          >
+            <Items items={buckets.settled} {...p} />
+          </CollapsibleDrawer>
+        )}
+
+        {buckets.archived.length > 0 && (
+          <CollapsibleDrawer
+            title={`已归档 (${buckets.archived.length})`}
+            open={archivedOpen || buckets.archived.some((c) => c.id === p.activeId)}
+            onToggle={() => setArchivedOpen((v) => !v)}
+          >
+            <Items items={buckets.archived} {...p} />
+          </CollapsibleDrawer>
+        )}
       </nav>
 
       <StatusFooter {...p} />
@@ -110,7 +202,35 @@ function SidebarImpl(p: Props) {
 export const Sidebar = memo(SidebarImpl);
 
 function SectionLabel({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cn("px-2.5 pb-1 pt-1 text-[12px] font-medium text-subtle", className)}>{children}</div>;
+  return <div className={cn("px-2.5 pb-1 pt-1 text-[11.5px] font-medium text-subtle", className)}>{children}</div>;
+}
+
+function CollapsibleDrawer({
+  title,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] font-medium text-subtle transition-colors hover:bg-hover/60 hover:text-fg"
+      >
+        <ChevronRight size={12} className={cn("transition-transform duration-150", open && "rotate-90")} />
+        <span>{title}</span>
+      </button>
+      <Collapse open={open}>
+        <div className="mt-0.5">{children}</div>
+      </Collapse>
+    </div>
+  );
 }
 
 function ProjectGroup({ g, ...p }: { g: Group } & Props) {
@@ -192,6 +312,9 @@ function Items({ items, indent, ...p }: { items: Conversation[]; indent?: boolea
           onSelect={() => p.onSelect(c.id)}
           onRename={(t) => p.onRename(c.id, t)}
           onDelete={() => p.onDelete(c.id)}
+          onTogglePin={p.onTogglePin ? () => p.onTogglePin?.(c) : undefined}
+          onSetLifecycle={p.onSetLifecycle ? (st, su) => p.onSetLifecycle?.(c, st, su) : undefined}
+          onRegenerateTitle={p.onRegenerateTitle ? () => p.onRegenerateTitle?.(c) : undefined}
         />
       ))}
       {items.length > SHOW && (
@@ -208,11 +331,22 @@ function Items({ items, indent, ...p }: { items: Conversation[]; indent?: boolea
 }
 
 function ConversationItem({
-  c, active, indent, onSelect, onRename, onDelete,
-}: { c: Conversation; active: boolean; indent?: boolean; onSelect: () => void; onRename: (t: string) => void; onDelete: () => void }) {
+  c, active, indent, onSelect, onRename, onDelete, onTogglePin, onSetLifecycle, onRegenerateTitle,
+}: {
+  c: Conversation;
+  active: boolean;
+  indent?: boolean;
+  onSelect: () => void;
+  onRename: (t: string) => void;
+  onDelete: () => void;
+  onTogglePin?: () => void;
+  onSetLifecycle?: (state: LifecycleState, snoozeUntil?: number | null) => void;
+  onRegenerateTitle?: () => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(c.title);
   const [confirm, setConfirm] = useState(false);
+  const state = c.lifecycle_state ?? "active";
 
   if (editing) {
     const commit = () => {
@@ -251,16 +385,25 @@ function ConversationItem({
         active
           ? "bg-panel font-medium text-fg shadow-pill dark:bg-panel dark:ring-1 dark:ring-white/[0.08]"
           : "text-fg/75 hover:bg-hover/65 hover:text-fg",
+        state === "archived" && "opacity-60",
       )}
     >
       {active && <span className="absolute left-1 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-mode transition-colors duration-200" />}
-      {c.parent_id && <GitFork size={11.5} className="mr-1.5 shrink-0 text-subtle" aria-label="分支会话" />}
+      {c.pinned && <Pin size={10.5} className="mr-1 shrink-0 fill-current text-accent" aria-label="已置顶" />}
+      {c.parent_id && <GitFork size={11.5} className="mr-1 shrink-0 text-subtle" aria-label="分支会话" />}
       <span className="min-w-0 flex-1 truncate">{c.title}</span>
-      <span className={cn("ml-2 flex shrink-0 items-center group-hover:hidden group-focus-within:hidden", confirm && "hidden")}>
+      {Boolean(c.queued_count && c.queued_count > 0) && (
+        <span className="ml-1 shrink-0 rounded bg-sky-500/15 px-1 font-mono text-[10px] text-sky-700 dark:text-sky-300" title={`排队中：${c.queued_count} 条`}>
+          +{c.queued_count}
+        </span>
+      )}
+      <span className={cn("ml-1.5 flex shrink-0 items-center group-hover:hidden group-focus-within:hidden", confirm && "hidden")}>
         {c.last_status === "running" ? (
           <Ring size={11} className="text-mode" />
         ) : c.last_status === "awaiting_approval" ? (
           <span className="h-[7px] w-[7px] rounded-full bg-amber-500" title="等待你确认" />
+        ) : state === "snoozed" ? (
+          <AlarmClock size={11.5} className="text-subtle" />
         ) : (
           <span className="text-[11.5px] tabular-nums text-subtle">{relTime(c.updated_at)}</span>
         )}
@@ -277,20 +420,119 @@ function ConversationItem({
           </>
         ) : (
           <>
-            <button
-              type="button"
-              title="重命名"
-              onClick={() => {
-                setTitle(c.title);
-                setEditing(true);
-              }}
-              className="rounded p-1 text-subtle hover:bg-line hover:text-fg"
+            {onSetLifecycle && state === "active" && (
+              <button
+                type="button"
+                title="标记已完成（Settle）"
+                onClick={() => onSetLifecycle("settled")}
+                className="rounded p-1 text-subtle hover:bg-line hover:text-emerald-600 dark:hover:text-emerald-400"
+              >
+                <CheckCircle2 size={12.5} />
+              </button>
+            )}
+            {onSetLifecycle && state !== "active" && (
+              <button
+                type="button"
+                title="恢复为活跃"
+                onClick={() => onSetLifecycle("active")}
+                className="rounded p-1 text-subtle hover:bg-line hover:text-fg"
+              >
+                <RotateCcw size={12} />
+              </button>
+            )}
+            <Popover
+              align="right"
+              className="w-[196px] p-1"
+              trigger={({ toggle, open }) => (
+                <button
+                  type="button"
+                  title="更多线程操作"
+                  onClick={toggle}
+                  className={cn("rounded p-1 text-subtle hover:bg-line hover:text-fg", open && "bg-line text-fg")}
+                >
+                  <MoreHorizontal size={12.5} />
+                </button>
+              )}
             >
-              <Pencil size={12.5} />
-            </button>
-            <button type="button" title="删除" onClick={() => setConfirm(true)} className="rounded p-1 text-subtle hover:bg-line hover:text-red-500">
-              <Trash2 size={12.5} />
-            </button>
+              {(close) => (
+                <>
+                  {onTogglePin && (
+                    <MenuItem
+                      icon={c.pinned ? PinOff : Pin}
+                      label={c.pinned ? "取消置顶" : "置顶线程"}
+                      onClick={() => { close(); onTogglePin(); }}
+                    />
+                  )}
+                  <MenuItem
+                    icon={Pencil}
+                    label="重命名"
+                    onClick={() => { close(); setTitle(c.title); setEditing(true); }}
+                  />
+                  {onRegenerateTitle && (
+                    <MenuItem
+                      icon={Sparkles}
+                      label="AI 重新生成标题"
+                      onClick={() => { close(); onRegenerateTitle(); }}
+                    />
+                  )}
+                  {onSetLifecycle && (
+                    <>
+                      <MenuSeparator />
+                      {state !== "settled" ? (
+                        <MenuItem
+                          icon={CheckCircle2}
+                          label="标记已完成（Settle）"
+                          onClick={() => { close(); onSetLifecycle("settled"); }}
+                        />
+                      ) : (
+                        <MenuItem
+                          icon={RotateCcw}
+                          label="取消完成（重新激活）"
+                          onClick={() => { close(); onSetLifecycle("active"); }}
+                        />
+                      )}
+                      {state !== "snoozed" ? (
+                        <>
+                          <MenuLabel>延后提醒（Snooze）</MenuLabel>
+                          <MenuItem icon={AlarmClock} label="延后 1 小时" onClick={() => { close(); onSetLifecycle("snoozed", snoozePresetTs("1h")); }} />
+                          <MenuItem icon={AlarmClock} label="延后 3 小时" onClick={() => { close(); onSetLifecycle("snoozed", snoozePresetTs("3h")); }} />
+                          <MenuItem icon={AlarmClock} label="明天上午 9:00" onClick={() => { close(); onSetLifecycle("snoozed", snoozePresetTs("tomorrow")); }} />
+                          <MenuItem icon={AlarmClock} label="无限期延后" onClick={() => { close(); onSetLifecycle("snoozed", snoozePresetTs("indefinite")); }} />
+                        </>
+                      ) : (
+                        <MenuItem
+                          icon={AlarmClock}
+                          label="立即唤醒"
+                          onClick={() => { close(); onSetLifecycle("active"); }}
+                        />
+                      )}
+                      <MenuSeparator />
+                      {state !== "archived" ? (
+                        <MenuItem
+                          icon={Archive}
+                          label="归档线程"
+                          onClick={() => { close(); onSetLifecycle("archived"); }}
+                        />
+                      ) : (
+                        <MenuItem
+                          icon={ArchiveRestore}
+                          label="取消归档"
+                          onClick={() => { close(); onSetLifecycle("active"); }}
+                        />
+                      )}
+                    </>
+                  )}
+                  <MenuSeparator />
+                  <MenuItem
+                    icon={Trash2}
+                    label="删除线程"
+                    danger
+                    iconClass="text-red-500"
+                    onClick={() => { close(); setConfirm(true); }}
+                  />
+                </>
+              )}
+            </Popover>
           </>
         )}
       </div>
@@ -316,21 +558,27 @@ function StatusFooter(p: Props) {
   const isBuiltin = health?.gateway_mode === "builtin" || !!health?.magpie?.builtin;
   const providersCount = health?.providers_count ?? health?.magpie?.providers ?? 0;
   const groupsCount = health?.groups_count ?? health?.magpie?.groups ?? 0;
+  const hasExternalReady = Boolean(health?.claude || health?.codex || health?.engines?.some((e) => e.id !== "builtin" && e.available));
   const noProviders = isBuiltin && !!health && providersCount === 0;
+  const externalOnlyReady = noProviders && hasExternalReady;
   const up = !!health?.magpie && !backendDown;
   const state = backendDown
     ? "后端未连接"
     : health && !health.magpie
       ? "外部 Magpie 未运行"
-      : noProviders
-        ? "待配置供应商"
-        : isBuiltin && health
-          ? "内置网关"
-          : health
-            ? "外部 Magpie"
-            : "正在连接…";
+      : externalOnlyReady
+        ? health?.claude
+          ? "Claude Code 就绪"
+          : "Codex 就绪"
+        : noProviders
+          ? "待配置模型源"
+          : isBuiltin && health
+            ? "内置网关"
+            : health
+              ? "外部 Magpie"
+              : "正在连接…";
   const lim = health?.key_limit;
-  const needsAttention = Boolean(noProviders || (health?.local_magpie_plugins_detected && !health?.magpie?.plugins));
+  const needsAttention = Boolean((noProviders && !hasExternalReady) || (health?.local_magpie_plugins_detected && !health?.magpie?.plugins && !hasExternalReady));
   return (
     <div className="flex shrink-0 items-center gap-1 border-t border-hairline p-2">
       <div className="min-w-0 flex-1">
@@ -341,7 +589,7 @@ function StatusFooter(p: Props) {
             <button
               type="button"
               onClick={toggle}
-              title="查看网关运行状态与本周期用量"
+              title="查看引擎与网关运行状态"
               className={cn(
                 "flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px] transition-colors hover:bg-hover/70",
                 open && "bg-hover/70",
@@ -352,14 +600,14 @@ function StatusFooter(p: Props) {
                   "h-[7px] w-[7px] shrink-0 rounded-full",
                   backendDown || (health && !health.magpie)
                     ? "bg-red-500"
-                    : noProviders
+                    : noProviders && !hasExternalReady
                       ? "bg-amber-500"
                       : up
                         ? "bg-emerald-500"
                         : "bg-subtle",
                 )}
               />
-              <span className={cn("truncate font-medium", !up && health && "text-red-600 dark:text-red-400", noProviders && "text-amber-600 dark:text-amber-400")}>
+              <span className={cn("truncate font-medium", !up && health && "text-red-600 dark:text-red-400", noProviders && !hasExternalReady && "text-amber-600 dark:text-amber-400")}>
                 {state}
               </span>
               {up && !noProviders && !lim && (
@@ -464,7 +712,15 @@ function StatusFooter(p: Props) {
           )}
         </Popover>
       </div>
-      <div className="relative shrink-0">
+      <div className="relative flex shrink-0 items-center gap-0.5">
+        <IconButton
+          icon={Puzzle}
+          label="扩展插件"
+          tipSide="top"
+          tipAlign="right"
+          onClick={() => p.onOpenGateway("extensions")}
+          className="h-9 w-9"
+        />
         <IconButton
           icon={Settings2}
           label="设置"
@@ -514,4 +770,3 @@ function readAt(q: Quota & { readAt?: string }): string | undefined {
   const d = new Date(q.readAt);
   return Number.isNaN(d.getTime()) ? undefined : `Magpie 读取于 ${d.toLocaleString("zh-CN", { hour12: false })}`;
 }
-

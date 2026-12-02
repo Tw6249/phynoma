@@ -5,10 +5,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
 import { storageGet, storageSet } from "../lib/config";
-import type { FsFile, RunRow, Workspace } from "../lib/types";
+import type { ComposerContextChip, FsFile, RunRow, Workspace } from "../lib/types";
 import type { ToolStatus } from "../lib/runReducer";
 
-export type PanelTab = "files" | "changes" | "hypotheses" | "browser" | "terminal";
+export type PanelTab = "files" | "changes" | "hypotheses" | "browser" | "terminal" | "sidechat";
 
 export interface OpenFile {
   path: string;
@@ -72,6 +72,20 @@ interface Workbench {
   agentCommands: Record<string, AgentCommand[]>;
   reportCommands: (runId: string, cmds: AgentCommand[]) => void;
   openTerminal: () => void;
+  attachTerminalStream: (termId: string, command: string) => void;
+  externalTerminalTrigger: { id: string; command: string; nonce: number } | null;
+
+  contextChips: ComposerContextChip[];
+  addContextChip: (chip: Omit<ComposerContextChip, "id">) => void;
+  removeContextChip: (id: string) => void;
+  clearContextChips: () => void;
+
+  sideChatFocus: { question?: string; sideChatId?: string; nonce: number };
+  openSideChat: (opts?: { question?: string; sideChatId?: string }) => void;
+
+  gitVersion: number;
+  bumpGit: () => void;
+
   toast: (msg: string) => void;
 }
 
@@ -109,6 +123,10 @@ export function WorkbenchProvider({
   const [browserUrl, setBrowserUrl] = useState(() => storageGet(URL_KEY) || "http://localhost:5173");
   const [browserNonce, setBrowserNonce] = useState(0);
   const [agentCommands, setAgentCommands] = useState<Record<string, AgentCommand[]>>({});
+  const [contextChips, setContextChips] = useState<ComposerContextChip[]>([]);
+  const [sideChatFocus, setSideChatFocus] = useState<Workbench["sideChatFocus"]>({ nonce: 0 });
+  const [externalTerminalTrigger, setExternalTerminalTrigger] = useState<Workbench["externalTerminalTrigger"]>(null);
+  const [gitVersion, setGitVersion] = useState(0);
   const filesRef = useRef(files);
   filesRef.current = files;
   const wsId = workspace?.id ?? null;
@@ -214,6 +232,7 @@ export function WorkbenchProvider({
   const fileChanged = useCallback((path: string) => {
     setTreeVersion((v) => v + 1);
     setChangesVersion((v) => v + 1);
+    setGitVersion((v) => v + 1);
     if (!path) {
       // path 为空：命令可能改了任何文件，重新检查所有已打开的标签
       for (const f of filesRef.current) {
@@ -232,6 +251,7 @@ export function WorkbenchProvider({
     setTreeVersion((v) => v + 1);
     setChangesVersion((v) => v + 1);
     setHypothesesVersion((v) => v + 1);
+    setGitVersion((v) => v + 1);
     for (const f of filesRef.current) if (f.draft == null) void load(f.path);
   }, [load]);
 
@@ -281,17 +301,58 @@ export function WorkbenchProvider({
     setTab("terminal");
   }, [setPanelOpen, setTab]);
 
+  const attachTerminalStream = useCallback((id: string, command: string) => {
+    setExternalTerminalTrigger({ id, command, nonce: Date.now() + Math.random() });
+    setPanelOpen(true);
+    setTab("terminal");
+  }, [setPanelOpen, setTab]);
+
+  const addContextChip = useCallback((chip: Omit<ComposerContextChip, "id">) => {
+    const id = `chip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setContextChips((prev) => [...prev.slice(-19), { ...chip, id }]);
+  }, []);
+
+  const removeContextChip = useCallback((id: string) => {
+    setContextChips((prev) => prev.filter((c) => c.id !== id));
+  }, []);
+
+  const clearContextChips = useCallback(() => {
+    setContextChips([]);
+  }, []);
+
+  const openSideChat = useCallback((opts?: { question?: string; sideChatId?: string }) => {
+    setPanelOpen(true);
+    setTab("sidechat");
+    setSideChatFocus((prev) => ({
+      question: opts?.question,
+      sideChatId: opts?.sideChatId,
+      nonce: prev.nonce + 1,
+    }));
+  }, [setPanelOpen, setTab]);
+
+  const bumpGit = useCallback(() => {
+    setGitVersion((v) => v + 1);
+    setChangesVersion((v) => v + 1);
+  }, []);
+
   const value = useMemo<Workbench>(() => ({
     workspace, conversationId, runs, panelOpen, setPanelOpen, tab, setTab, width, setWidth,
     files, activePath, setActivePath, openFile, closeFile, setDraft, setMode, reloadFile: load, saveFile,
     treeVersion, fileChanged, refreshAll, changesFocus, openChanges, changesVersion,
     hypothesesVersion, hypothesesChanged, openHypotheses, seedResearch,
-    browserUrl, browserNonce, openBrowser, agentCommands, reportCommands, openTerminal, toast: onToast,
+    browserUrl, browserNonce, openBrowser, agentCommands, reportCommands, openTerminal,
+    attachTerminalStream, externalTerminalTrigger,
+    contextChips, addContextChip, removeContextChip, clearContextChips,
+    sideChatFocus, openSideChat, gitVersion, bumpGit,
+    toast: onToast,
   }), [
     workspace, conversationId, runs, panelOpen, setPanelOpen, tab, setTab, width, setWidth, files, activePath, openFile, closeFile,
     setDraft, setMode, load, saveFile, treeVersion, fileChanged, refreshAll, changesFocus, openChanges,
     changesVersion, hypothesesVersion, hypothesesChanged, openHypotheses, seedResearch,
-    browserUrl, browserNonce, openBrowser, agentCommands, reportCommands, openTerminal, onToast,
+    browserUrl, browserNonce, openBrowser, agentCommands, reportCommands, openTerminal,
+    attachTerminalStream, externalTerminalTrigger,
+    contextChips, addContextChip, removeContextChip, clearContextChips,
+    sideChatFocus, openSideChat, gitVersion, bumpGit, onToast,
   ]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

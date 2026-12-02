@@ -1,8 +1,10 @@
 import type {
-  BrowseResult, Conversation, ExecutionSpec, ExperimentPlan, FileChange, FsEntry, FsFile, Health,
+  BrowseResult, Conversation, EngineInfo, EngineSettings, ExecutionSpec, ExperimentPlan, FileChange, FsEntry, FsFile,
+  GitBranch, GitCommit, GitStatus, Health,
   GatewayBudget, GatewayGroup, GatewayImportPreview, GatewayImportSummary, GatewayProvider,
-  GatewayState, GatewayWebSearch, LocalMagpieInfo,
+  GatewayState, GatewayWebSearch, LifecycleState, LocalMagpieInfo,
   PluginAuthStartResult, PluginProviderInfo, PluginsState, PluginUsageResult,
+  ProjectConfig, ProjectScript, QueuedMessage, RemotePairingResult, RemoteStatus,
   HypothesisItem, HypothesisStatus, ImageAttachment, ModelInfo, ModeRecord, ModeSpec, Preset, Quota, RunConfig, RunEvent, RunRow,
   Workspace, WorktreeItem,
 } from "./types";
@@ -55,6 +57,9 @@ async function req<T>(path: string, init?: RequestInit & { json?: unknown }): Pr
       body = await res.json();
       const detail = (body as { detail?: unknown })?.detail;
       if (detail) msg = typeof detail === "string" ? detail : JSON.stringify(detail);
+      if (res.status === 401 && (body as { code?: string })?.code === "remote_auth_required") {
+        window.dispatchEvent(new Event("studio-remote-auth-required"));
+      }
     } catch {
       /* 非 JSON 响应 */
     }
@@ -107,19 +112,185 @@ export const api = {
   deletePreset: (name: string) =>
     req<{ ok: boolean }>(`/api/presets/${encodeURIComponent(name)}`, { method: "DELETE" }),
 
-  conversations: () => req<{ conversations: Conversation[] }>("/api/conversations"),
+  conversations: (includeArchived = true) =>
+    req<{ conversations: Conversation[] }>(`/api/conversations?include_archived=${includeArchived ? "1" : "0"}`),
+  searchConversations: (query: string, includeArchived = false, limit = 30) =>
+    req<{ conversations: Conversation[] }>(`/api/conversations/search?${q({ q: query, include_archived: includeArchived ? 1 : 0, limit })}`),
   createConversation: (workspace?: string | null, title = "新会话") =>
     req<Conversation>("/api/conversations", {
       method: "POST", json: workspace ? { title, workspace } : { title },
     }),
   conversation: (cid: string, includeEvents = true) =>
-    req<{ conversation: Conversation; runs: RunRow[]; events_by_run?: Record<string, RunEvent[]> }>(
+    req<{
+      conversation: Conversation;
+      runs: RunRow[];
+      queue?: QueuedMessage[];
+      side_chats?: Conversation[];
+      events_by_run?: Record<string, RunEvent[]>;
+    }>(
       `/api/conversations/${cid}${includeEvents ? "?include_events=1" : ""}`,
     ),
   renameConversation: (cid: string, title: string) =>
     req<{ ok: boolean }>(`/api/conversations/${cid}`, { method: "PATCH", json: { title } }),
   setConversationWorkspace: (cid: string, workspace: string | null) =>
     req<{ ok: boolean }>(`/api/conversations/${cid}`, { method: "PATCH", json: { workspace: workspace ?? "" } }),
+  patchConversation: (
+    cid: string,
+    patch: {
+      title?: string;
+      workspace?: string;
+      pinned?: boolean;
+      lifecycle_state?: LifecycleState;
+      snooze_until?: number | null;
+      goal_text?: string | null;
+      goal_status?: "active" | "paused" | "completed" | "" | null;
+    },
+  ) =>
+    req<{ ok: boolean; conversation?: Conversation | null; stopped_terminals?: string[]; settle_scripts?: string[] }>(
+      `/api/conversations/${cid}`,
+      { method: "PATCH", json: patch },
+    ),
+  generateTitle: (cid: string) =>
+    req<{ title: string }>(`/api/conversations/${cid}/generate-title`, { method: "POST" }),
+  sideChats: (cid: string) => req<{ side_chats: Conversation[] }>(`/api/conversations/${cid}/side-chats`),
+  createSideChat: (cid: string, opts: { title?: string; question?: string; config?: RunConfig }) =>
+    req<{ side_chat: Conversation; run_id: string | null }>(`/api/conversations/${cid}/side-chats`, {
+      method: "POST",
+      json: opts,
+    }),
+
+  // ---------- 服务端消息队列 ----------
+  queue: (cid: string) => req<{ queue: QueuedMessage[] }>(`/api/conversations/${cid}/queue`),
+  enqueueMessage: (cid: string, message: string, config: RunConfig, attachments: string[] = [], images: ImageAttachment[] = []) =>
+    req<{ item: QueuedMessage; queue: QueuedMessage[] }>(`/api/conversations/${cid}/queue`, {
+      method: "POST",
+      json: { message, config, attachments, images },
+    }),
+  updateQueuedMessage: (cid: string, qid: string, message: string) =>
+    req<{ item: QueuedMessage; queue: QueuedMessage[] }>(`/api/conversations/${cid}/queue/${encodeURIComponent(qid)}`, {
+      method: "PATCH",
+      json: { message },
+    }),
+  deleteQueuedMessage: (cid: string, qid: string) =>
+    req<{ ok: boolean; queue: QueuedMessage[] }>(`/api/conversations/${cid}/queue/${encodeURIComponent(qid)}`, {
+      method: "DELETE",
+    }),
+  steerQueuedMessage: (cid: string, qid: string) =>
+    req<{ action: "steered" | "started"; run_id: string; queue: QueuedMessage[] }>(
+      `/api/conversations/${cid}/queue/${encodeURIComponent(qid)}/steer`,
+      { method: "POST" },
+    ),
+  resumeQueue: (cid: string) =>
+    req<{ started: boolean; run_id: string | null; queue: QueuedMessage[] }>(`/api/conversations/${cid}/queue/resume`, {
+      method: "POST",
+    }),
+
+  // ---------- 多执行引擎 ----------
+  engines: () => req<{ engines: EngineInfo[]; settings: EngineSettings }>("/api/engines"),
+  saveEngineSettings: (settings: EngineSettings) =>
+    req<{ settings: EngineSettings; engines: EngineInfo[] }>("/api/settings/engines", {
+      method: "PUT",
+      json: settings,
+    }),
+
+  // ---------- 内置 Git 交付与多源 Diff ----------
+  gitStatus: (ws: string) => req<GitStatus>(`/api/git/status?${q({ ws })}`),
+  gitBranches: (ws: string) => req<{ current: string | null; branches: GitBranch[] }>(`/api/git/branches?${q({ ws })}`),
+  gitCheckout: (ws: string, branch: string, opts?: { create?: boolean; base_ref?: string }) =>
+    req<GitStatus>("/api/git/checkout", { method: "POST", json: { ws, branch, ...opts } }),
+  gitUncommitted: (ws: string) => req<{ changes: FileChange[] }>(`/api/git/diff/uncommitted?${q({ ws })}`),
+  gitBranchDiff: (ws: string, base?: string | null) =>
+    req<{ base_ref: string | null; merge_base: string | null; changes: FileChange[] }>(`/api/git/diff/branch?${q({ ws, base })}`),
+  gitCommits: (ws: string, limit = 50) => req<{ commits: GitCommit[] }>(`/api/git/commits?${q({ ws, limit })}`),
+  gitCommitDiff: (ws: string, sha: string) =>
+    req<GitCommit & { changes: FileChange[] }>(`/api/git/commits/${encodeURIComponent(sha)}?${q({ ws })}`),
+  gitCommit: (ws: string, message: string, opts?: { paths?: string[]; stage_all?: boolean }) =>
+    req<{ ok: boolean; sha: string; short_sha: string; branch: string | null; message: string; status: GitStatus }>(
+      "/api/git/commit",
+      { method: "POST", json: { ws, message, stage_all: true, ...opts } },
+    ),
+  gitPush: (ws: string, setUpstream = true) =>
+    req<{ ok: boolean; branch: string; output: string; status: GitStatus }>("/api/git/push", {
+      method: "POST",
+      json: { ws, set_upstream: setUpstream },
+    }),
+  gitCreatePr: (ws: string, title: string, body: string, opts?: { base?: string; draft?: boolean; auto_push?: boolean }) =>
+    req<{ ok: boolean; url: string; output: string }>("/api/git/pr", {
+      method: "POST",
+      json: { ws, title, body, auto_push: true, ...opts },
+    }),
+  gitGenerateMessage: (ws: string, kind: "commit" | "pr", opts?: { model?: string; base?: string }) =>
+    req<{ message?: string; title?: string; body?: string }>("/api/git/generate-message", {
+      method: "POST",
+      json: { ws, kind, ...opts },
+    }),
+
+  // ---------- 项目配置（phynoma.json / t3.json）与动作脚本 ----------
+  workspaceConfig: (wsId: string) => req<ProjectConfig>(`/api/workspaces/${encodeURIComponent(wsId)}/config`),
+  runWorkspaceScript: (wsId: string, scriptId: string, conversationId?: string | null) =>
+    req<{ terminal_id: string; script: ProjectScript; preview_url: string | null; auto_open_preview: boolean }>(
+      `/api/workspaces/${encodeURIComponent(wsId)}/scripts/${encodeURIComponent(scriptId)}/run`,
+      { method: "POST", json: { conversation_id: conversationId ?? null } },
+    ),
+
+  // ---------- 可选局域网 / Tailscale 远程托管 ----------
+  remoteStatus: () => req<RemoteStatus>("/api/remote/status"),
+  saveRemoteSettings: (settings: { enabled: boolean; allow_lan: boolean; allow_tailscale: boolean; session_ttl_days: number }) =>
+    req<RemoteStatus>("/api/remote/settings", { method: "PUT", json: settings }),
+  createRemotePair: (label = "手机 / 远程设备") =>
+    req<RemotePairingResult>("/api/remote/pair", { method: "POST", json: { label } }),
+  redeemRemotePair: (token: string, label?: string) =>
+    req<{ ok: boolean; session_token: string; session: { id: string; label: string; expires_at: number } }>("/api/remote/redeem", {
+      method: "POST",
+      json: { token, label },
+    }),
+  logoutRemote: () => req<{ ok: boolean }>("/api/remote/logout", { method: "POST" }),
+  revokeRemoteSession: (sid: string) =>
+    req<{ ok: boolean }>(`/api/remote/sessions/${encodeURIComponent(sid)}`, { method: "DELETE" }),
+  revokeAllRemoteSessions: () => req<{ ok: boolean; revoked: number }>("/api/remote/sessions/revoke-all", { method: "POST" }),
+
+  // ---------- Obsidian 式可扩展插件 ----------
+  extensions: () =>
+    req<{
+      extensions: import("./types").ExtensionItem[];
+      samples: import("./types").SampleExtensionItem[];
+      ext_dir: string;
+    }>("/api/extensions"),
+  toggleExtension: (extId: string, enabled: boolean) =>
+    req<{
+      extension: import("./types").ExtensionItem;
+      extensions: import("./types").ExtensionItem[];
+    }>(`/api/extensions/${encodeURIComponent(extId)}`, { method: "PUT", json: { enabled } }),
+  installExtension: (body: { path?: string; sample_id?: string; manifest?: Record<string, unknown> }) =>
+    req<{
+      extension: import("./types").ExtensionItem;
+      extensions: import("./types").ExtensionItem[];
+      samples: import("./types").SampleExtensionItem[];
+    }>("/api/extensions/install", { method: "POST", json: body }),
+  uninstallExtension: (extId: string) =>
+    req<{
+      ok: boolean;
+      extensions: import("./types").ExtensionItem[];
+      samples: import("./types").SampleExtensionItem[];
+    }>(`/api/extensions/${encodeURIComponent(extId)}`, { method: "DELETE" }),
+
+  // ---------- Vault 多端同步 ----------
+  syncStatus: () => req<import("./types").SyncStatus>("/api/sync/status"),
+  saveSyncConfig: (cfg: import("./types").SyncConfig) =>
+    req<import("./types").SyncStatus>("/api/sync/config", { method: "PUT", json: cfg }),
+  syncNow: () => req<import("./types").SyncResult>("/api/sync/now", { method: "POST" }),
+  exportSyncSnapshot: () => req<Record<string, unknown>>("/api/sync/export"),
+  importSyncSnapshot: (snapshot: Record<string, unknown>) =>
+    req<{
+      ok: boolean;
+      inserted_conversations: number;
+      updated_conversations: number;
+      skipped_conversations: number;
+      extensions_merged: number;
+      engines_updated: boolean;
+      presets_imported: number;
+      status: import("./types").SyncStatus;
+    }>("/api/sync/import", { method: "POST", json: { snapshot } }),
   deleteConversation: (cid: string) => req<{ ok: boolean }>(`/api/conversations/${cid}`, { method: "DELETE" }),
   rewindConversation: (cid: string, runId: string) =>
     req<{
@@ -411,5 +582,6 @@ export const EVENT_TYPES = [
   "await_approval", "artifact_ready", "research_verdict", "hypothesis_saved", "mode_record_saved",
   "spec_approved", "tool_call", "tool_output", "approval_request", "approval_resolved", "file_changed",
   "question_request", "question_resolved", "steering", "compaction", "file_reverted",
+  "engine_handoff", "goal_progress",
   "verification", "error", "budget_exceeded", "done", "reverted",
 ] as const;

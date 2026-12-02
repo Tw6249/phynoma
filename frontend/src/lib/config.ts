@@ -4,7 +4,7 @@ import { getHost } from "./desktop";
 const KEY = "studio.config.v1";
 
 export const FALLBACK_CONFIG: RunConfig = {
-  mode: "collab",
+  mode: "direct",
   lineup: {
     explorer: { model: "group/explorer", effort: "medium", temperature: 0.9 },
     critic: { model: "group/critic", effort: "medium", temperature: null },
@@ -39,10 +39,11 @@ export function normalizeConfig(c: Partial<RunConfig> | null | undefined, validM
   };
   merged.tools = (merged.tools ?? []).filter((t) => t === "web_search");
   if (!["read_only", "workspace", "full"].includes(merged.permission)) merged.permission = "workspace";
-  if (!merged.mode || typeof merged.mode !== "string") merged.mode = "collab";
-  else if (validModes && validModes.length > 0 && !validModes.includes(merged.mode)) merged.mode = "collab";
+  if (!merged.mode || typeof merged.mode !== "string") merged.mode = "direct";
+  else if (validModes && validModes.length > 0 && !validModes.includes(merged.mode)) merged.mode = "direct";
   if (!merged.max_tool_rounds) merged.max_tool_rounds = FALLBACK_CONFIG.max_tool_rounds;
-  if (merged.engine !== "codex") merged.engine = "builtin";
+  if (!["builtin", "codex", "claude", "acp"].includes(merged.engine)) merged.engine = "builtin";
+  if (merged.engine !== "acp") merged.engine_id = null;
   return merged;
 }
 
